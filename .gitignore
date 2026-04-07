@@ -1,0 +1,17 @@
+# Audio files
+*.mp3
+*.wav
+*.m4a
+
+# Transcripts (generated)
+transcripts/
+
+# Distilled knowledge (generated)
+distilled/
+
+# Environment
+.env
+__pycache__/
+*.pyc
+venv/
+.venv/
