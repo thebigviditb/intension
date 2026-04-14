@@ -1,0 +1,57 @@
+.messages {
+    max-width: 760px;
+    width: 100%;
+    margin: 0 auto;
+    padding: 1.5rem 1.5rem 2rem;
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+}
+
+.msg-row {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+}
+
+.msg-role {
+    font-size: 0.72rem;
+    color: var(--text-faint);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    font-weight: 600;
+}
+
+.msg {
+    font-size: 0.95rem;
+    line-height: 1.65;
+    white-space: pre-wrap;
+    word-wrap: break-word;
+}
+
+.msg-row.user .msg {
+    background: var(--user-bubble);
+    padding: 0.85rem 1.1rem;
+    border-radius: 12px;
+    border: 1px solid var(--border);
+    align-self: flex-end;
+    max-width: 85%;
+}
+
+.msg-row.user {
+    align-items: flex-end;
+}
+
+.msg-row.assistant .msg {
+    color: var(--text);
+}
+
+.msg.error {
+    color: #e8a0a0;
+    font-size: 0.88rem;
+}
+
+.msg.typing {
+    color: var(--text-muted);
+    font-size: 0.88rem;
+}

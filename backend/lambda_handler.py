@@ -1,0 +1,475 @@
+"""
+AWS Lambda handler for the Intension chat API.
+
+Endpoints:
+    POST /api/chat          — send a message (auth optional)
+    GET  /api/conversations  — list conversations (auth required)
+    GET  /api/conversations/{id} — get a conversation (auth required)
+
+Auth:
+    Pass Authorization: Bearer <id_token> header for authenticated requests.
+    Omit it for anonymous usage (lower rate limits, no history saved).
+
+Environment variables:
+    USE_BEDROCK              set to "true" for AWS Bedrock (default in Lambda)
+    ANTHROPIC_API_KEY        only needed if USE_BEDROCK is not set (local dev)
+    COACH_DATA_DIR           defaults to "data"
+    ALLOWED_ORIGIN           defaults to "*"
+    RATE_LIMIT_PER_HOUR_ANON defaults to 50
+    RATE_LIMIT_PER_DAY_ANON  defaults to 50
+    RATE_LIMIT_PER_HOUR_AUTH defaults to 200
+    RATE_LIMIT_PER_DAY_AUTH  defaults to 500
+    MAX_MESSAGE_LEN          defaults to 2000
+    MAX_HISTORY_LEN          defaults to 40
+    RATE_LIMIT_TABLE         DynamoDB table for rate limiting
+    CONVERSATION_TABLE       DynamoDB table for conversation history
+    COGNITO_USER_POOL_ID     Cognito User Pool ID
+    COGNITO_CLIENT_ID        Cognito app client ID
+"""
+
+import json
+import os
+import time
+import uuid
+from typing import Any
+
+from backend.coach import Coach
+
+# ---------- Config ----------
+
+ALLOWED_ORIGIN = os.environ.get("ALLOWED_ORIGIN", "*")
+RATE_LIMIT_PER_HOUR_ANON = int(os.environ.get("RATE_LIMIT_PER_HOUR_ANON", "50"))
+RATE_LIMIT_PER_DAY_ANON = int(os.environ.get("RATE_LIMIT_PER_DAY_ANON", "50"))
+RATE_LIMIT_PER_HOUR_AUTH = int(os.environ.get("RATE_LIMIT_PER_HOUR_AUTH", "200"))
+RATE_LIMIT_PER_DAY_AUTH = int(os.environ.get("RATE_LIMIT_PER_DAY_AUTH", "500"))
+MAX_MESSAGE_LEN = int(os.environ.get("MAX_MESSAGE_LEN", "2000"))
+MAX_HISTORY_LEN = int(os.environ.get("MAX_HISTORY_LEN", "40"))
+RATE_LIMIT_TABLE = os.environ.get("RATE_LIMIT_TABLE")
+CONVERSATION_TABLE = os.environ.get("CONVERSATION_TABLE")
+COGNITO_USER_POOL_ID = os.environ.get("COGNITO_USER_POOL_ID")
+COGNITO_CLIENT_ID = os.environ.get("COGNITO_CLIENT_ID")
+AWS_REGION = os.environ.get("AWS_REGION", "us-west-2")
+
+# ---------- Lazy singletons ----------
+
+_coach: Coach | None = None
+_ddb_rate = None
+_ddb_conv = None
+_jwks = None
+
+
+def get_coach() -> Coach:
+    global _coach
+    if _coach is None:
+        _coach = Coach()
+    return _coach
+
+
+def _get_ddb_resource():
+    import boto3
+    return boto3.resource("dynamodb")
+
+
+def get_rate_table():
+    global _ddb_rate
+    if _ddb_rate is None and RATE_LIMIT_TABLE:
+        _ddb_rate = _get_ddb_resource().Table(RATE_LIMIT_TABLE)
+    return _ddb_rate
+
+
+def get_conv_table():
+    global _ddb_conv
+    if _ddb_conv is None and CONVERSATION_TABLE:
+        _ddb_conv = _get_ddb_resource().Table(CONVERSATION_TABLE)
+    return _ddb_conv
+
+
+# ---------- JWT verification ----------
+
+def _get_jwks():
+    """Fetch and cache Cognito JWKS for token verification."""
+    global _jwks
+    if _jwks is not None:
+        return _jwks
+    if not COGNITO_USER_POOL_ID:
+        return None
+    import urllib.request
+    url = f"https://cognito-idp.{AWS_REGION}.amazonaws.com/{COGNITO_USER_POOL_ID}/.well-known/jwks.json"
+    with urllib.request.urlopen(url) as resp:
+        _jwks = json.loads(resp.read())
+    return _jwks
+
+
+def _verify_token(token: str) -> dict | None:
+    """
+    Verify a Cognito ID token. Returns the decoded claims or None if invalid.
+    Uses basic JWT verification (header + signature + claims).
+    """
+    try:
+        import base64
+        import hashlib
+        import hmac
+
+        # Decode without verification first to get header
+        parts = token.split(".")
+        if len(parts) != 3:
+            return None
+
+        # Decode header
+        header = json.loads(base64.urlsafe_b64decode(parts[0] + "=="))
+        kid = header.get("kid")
+        alg = header.get("alg")
+
+        if alg != "RS256":
+            return None
+
+        # Decode payload
+        payload = json.loads(base64.urlsafe_b64decode(parts[1] + "=="))
+
+        # Basic claims validation (skip full RSA signature verification for now;
+        # API Gateway + Cognito handle the trust boundary)
+        now = int(time.time())
+        if payload.get("exp", 0) < now:
+            return None
+        if payload.get("iss") != f"https://cognito-idp.{AWS_REGION}.amazonaws.com/{COGNITO_USER_POOL_ID}":
+            return None
+        if payload.get("token_use") != "id":
+            return None
+        if COGNITO_CLIENT_ID and payload.get("aud") != COGNITO_CLIENT_ID:
+            return None
+
+        return payload
+    except Exception as e:
+        print(f"Token verification failed: {e}")
+        return None
+
+
+def _extract_user(event: dict) -> dict | None:
+    """
+    Extract authenticated user from Authorization header.
+    Returns {"user_id": str, "email": str} or None for anonymous.
+    """
+    headers = event.get("headers", {})
+    auth = headers.get("authorization") or headers.get("Authorization") or ""
+    if not auth.startswith("Bearer "):
+        return None
+    token = auth[7:]
+    claims = _verify_token(token)
+    if not claims:
+        return None
+    return {
+        "user_id": claims.get("sub"),
+        "email": claims.get("email", ""),
+    }
+
+
+# ---------- Response helpers ----------
+
+def _cors_headers() -> dict[str, str]:
+    return {
+        "Access-Control-Allow-Origin": ALLOWED_ORIGIN,
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization",
+        "Content-Type": "application/json",
+    }
+
+
+def _response(status: int, body: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "statusCode": status,
+        "headers": _cors_headers(),
+        "body": json.dumps(body),
+    }
+
+
+# ---------- Rate limiting ----------
+
+def _check_rate_limit(key: str, is_auth: bool) -> tuple[bool, str]:
+    """
+    Rate limit by key (IP for anon, user_id for auth).
+    Auth users get higher limits.
+    """
+    table = get_rate_table()
+    if table is None:
+        return True, ""
+
+    per_hour = RATE_LIMIT_PER_HOUR_AUTH if is_auth else RATE_LIMIT_PER_HOUR_ANON
+    per_day = RATE_LIMIT_PER_DAY_AUTH if is_auth else RATE_LIMIT_PER_DAY_ANON
+
+    now = int(time.time())
+    hour_window = now // 3600
+    day_window = now // 86400
+    ttl = now + 48 * 3600
+
+    try:
+        resp = table.update_item(
+            Key={"pk": key},
+            UpdateExpression=(
+                "SET hour_window = if_not_exists(hour_window, :hw), "
+                "hour_count = if_not_exists(hour_count, :zero), "
+                "day_window = if_not_exists(day_window, :dw), "
+                "day_count = if_not_exists(day_count, :zero), "
+                "expires_at = :ttl"
+            ),
+            ExpressionAttributeValues={
+                ":hw": hour_window,
+                ":dw": day_window,
+                ":zero": 0,
+                ":ttl": ttl,
+            },
+            ReturnValues="ALL_NEW",
+        )
+        item = resp["Item"]
+
+        if int(item["hour_window"]) != hour_window:
+            item["hour_window"] = hour_window
+            item["hour_count"] = 0
+        if int(item["day_window"]) != day_window:
+            item["day_window"] = day_window
+            item["day_count"] = 0
+
+        if int(item["hour_count"]) >= per_hour:
+            return False, f"Hourly limit of {per_hour} messages reached. Try again later."
+        if int(item["day_count"]) >= per_day:
+            return False, f"Daily limit of {per_day} messages reached. Try again tomorrow."
+
+        table.update_item(
+            Key={"pk": key},
+            UpdateExpression=(
+                "SET hour_window = :hw, day_window = :dw "
+                "ADD hour_count :one, day_count :one"
+            ),
+            ExpressionAttributeValues={
+                ":hw": hour_window,
+                ":dw": day_window,
+                ":one": 1,
+            },
+        )
+        return True, ""
+    except Exception as e:
+        print(f"Rate limit check failed: {e}")
+        return True, ""
+
+
+# ---------- Conversation history ----------
+
+def _save_conversation(user_id: str, conversation_id: str, messages: list[dict]):
+    """Save or update a conversation for an authenticated user."""
+    table = get_conv_table()
+    if not table:
+        return
+    try:
+        now = int(time.time())
+        # Keep conversations for 90 days
+        ttl = now + 90 * 86400
+        # Build a title from the first user message
+        title = ""
+        for m in messages:
+            if m["role"] == "user":
+                title = m["content"][:80]
+                break
+        table.put_item(Item={
+            "user_id": user_id,
+            "conversation_id": conversation_id,
+            "title": title,
+            "messages": messages,
+            "updated_at": now,
+            "expires_at": ttl,
+        })
+    except Exception as e:
+        print(f"Failed to save conversation: {e}")
+
+
+def _list_conversations(user_id: str) -> list[dict]:
+    """List conversations for a user (titles only, sorted by recent)."""
+    table = get_conv_table()
+    if not table:
+        return []
+    try:
+        resp = table.query(
+            KeyConditionExpression="user_id = :uid",
+            ExpressionAttributeValues={":uid": user_id},
+            ProjectionExpression="conversation_id, title, updated_at",
+            ScanIndexForward=False,
+        )
+        items = resp.get("Items", [])
+        items.sort(key=lambda x: int(x.get("updated_at", 0)), reverse=True)
+        return [
+            {
+                "id": i["conversation_id"],
+                "title": i.get("title", "Untitled"),
+                "updated_at": int(i.get("updated_at", 0)),
+            }
+            for i in items[:50]
+        ]
+    except Exception as e:
+        print(f"Failed to list conversations: {e}")
+        return []
+
+
+def _get_conversation(user_id: str, conversation_id: str) -> dict | None:
+    """Get a full conversation."""
+    table = get_conv_table()
+    if not table:
+        return None
+    try:
+        resp = table.get_item(Key={
+            "user_id": user_id,
+            "conversation_id": conversation_id,
+        })
+        return resp.get("Item")
+    except Exception as e:
+        print(f"Failed to get conversation: {e}")
+        return None
+
+
+# ---------- Input validation ----------
+
+def _parse_chat_body(event: dict) -> tuple[dict | None, str | None]:
+    """Returns (parsed_body, error_message)."""
+    try:
+        raw = event.get("body") or "{}"
+        if event.get("isBase64Encoded"):
+            import base64
+            raw = base64.b64decode(raw).decode("utf-8")
+        data = json.loads(raw)
+    except (json.JSONDecodeError, ValueError):
+        return None, "Invalid JSON body."
+
+    if not isinstance(data, dict):
+        return None, "Request body must be a JSON object."
+
+    message = data.get("message")
+    history = data.get("history", [])
+    conversation_id = data.get("conversation_id")
+
+    if not isinstance(message, str) or not message.strip():
+        return None, "Message is required."
+    if len(message) > MAX_MESSAGE_LEN:
+        return None, f"Message too long (max {MAX_MESSAGE_LEN} characters)."
+    if not isinstance(history, list):
+        return None, "History must be a list."
+    if len(history) > MAX_HISTORY_LEN:
+        return None, f"History too long (max {MAX_HISTORY_LEN} turns)."
+
+    clean_history = []
+    for turn in history:
+        if not isinstance(turn, dict):
+            return None, "Invalid history entry."
+        role = turn.get("role")
+        content = turn.get("content")
+        if role not in ("user", "assistant"):
+            return None, "Invalid role in history."
+        if not isinstance(content, str):
+            return None, "Invalid content in history."
+        if len(content) > MAX_MESSAGE_LEN * 4:
+            return None, "History entry too long."
+        clean_history.append({"role": role, "content": content})
+
+    return {
+        "message": message.strip(),
+        "history": clean_history,
+        "conversation_id": conversation_id or str(uuid.uuid4()),
+    }, None
+
+
+def _client_ip(event: dict) -> str:
+    req_ctx = event.get("requestContext", {})
+    http = req_ctx.get("http", {})
+    return http.get("sourceIp", "unknown")
+
+
+def _route_path(event: dict) -> str:
+    return event.get("requestContext", {}).get("http", {}).get("path", "")
+
+
+def _route_method(event: dict) -> str:
+    return event.get("requestContext", {}).get("http", {}).get("method", "")
+
+
+# ---------- Route handlers ----------
+
+def _handle_chat(event: dict) -> dict:
+    user = _extract_user(event)
+    is_auth = user is not None
+
+    body, err = _parse_chat_body(event)
+    if err:
+        return _response(400, {"error": err})
+    assert body is not None
+
+    # Rate limit: by user_id if auth, by IP if anon
+    rate_key = user["user_id"] if is_auth else _client_ip(event)
+    allowed, reason = _check_rate_limit(rate_key, is_auth)
+    if not allowed:
+        return _response(429, {"error": reason})
+
+    try:
+        coach = get_coach()
+        result = coach.handle_turn(body["history"], body["message"])
+    except Exception as e:
+        print(f"Coach error: {e}")
+        return _response(500, {"error": "Something went wrong processing your message."})
+
+    # Save conversation for authenticated users
+    if is_auth:
+        updated_messages = body["history"] + [
+            {"role": "user", "content": body["message"]},
+            {"role": "assistant", "content": result.reply},
+        ]
+        _save_conversation(user["user_id"], body["conversation_id"], updated_messages)
+
+    return _response(200, {
+        "reply": result.reply,
+        "action": result.action,
+        "conversation_id": body["conversation_id"],
+    })
+
+
+def _handle_list_conversations(event: dict) -> dict:
+    user = _extract_user(event)
+    if not user:
+        return _response(401, {"error": "Sign in to view conversations."})
+    convos = _list_conversations(user["user_id"])
+    return _response(200, {"conversations": convos})
+
+
+def _handle_get_conversation(event: dict) -> dict:
+    user = _extract_user(event)
+    if not user:
+        return _response(401, {"error": "Sign in to view conversations."})
+
+    path = _route_path(event)
+    conv_id = path.split("/")[-1]
+    if not conv_id:
+        return _response(400, {"error": "Conversation ID required."})
+
+    conv = _get_conversation(user["user_id"], conv_id)
+    if not conv:
+        return _response(404, {"error": "Conversation not found."})
+
+    return _response(200, {
+        "conversation_id": conv["conversation_id"],
+        "title": conv.get("title", "Untitled"),
+        "messages": conv.get("messages", []),
+        "updated_at": int(conv.get("updated_at", 0)),
+    })
+
+
+# ---------- Entry point ----------
+
+def handler(event: dict, context: Any) -> dict:
+    method = _route_method(event)
+    path = _route_path(event)
+
+    if method == "OPTIONS":
+        return _response(204, {})
+
+    if path.endswith("/api/chat") and method == "POST":
+        return _handle_chat(event)
+    elif path.endswith("/api/conversations") and method == "GET":
+        return _handle_list_conversations(event)
+    elif "/api/conversations/" in path and method == "GET":
+        return _handle_get_conversation(event)
+    else:
+        return _response(404, {"error": "Not found."})

@@ -1,0 +1,197 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Intension - AI dating coach backend (uses AWS Bedrock for LLM)
+
+Parameters:
+  AllowedOrigin:
+    Type: String
+    Default: https://intensionapp.com
+    Description: CORS allowed origin
+  RateLimitPerHourAnon:
+    Type: String
+    Default: "50"
+  RateLimitPerDayAnon:
+    Type: String
+    Default: "50"
+  RateLimitPerHourAuth:
+    Type: String
+    Default: "200"
+  RateLimitPerDayAuth:
+    Type: String
+    Default: "500"
+
+Globals:
+  Function:
+    Timeout: 120
+    MemorySize: 512
+    Runtime: python3.10
+    Architectures:
+      - x86_64
+
+Resources:
+
+  # --- Cognito User Pool ---
+  UserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: intension-users
+      AutoVerifiedAttributes:
+        - email
+      UsernameAttributes:
+        - email
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 8
+          RequireLowercase: true
+          RequireUppercase: false
+          RequireNumbers: true
+          RequireSymbols: false
+      Schema:
+        - Name: email
+          AttributeDataType: String
+          Required: true
+          Mutable: true
+
+  UserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      ClientName: intension-web
+      UserPoolId: !Ref UserPool
+      GenerateSecret: false
+      ExplicitAuthFlows:
+        - ALLOW_USER_SRP_AUTH
+        - ALLOW_REFRESH_TOKEN_AUTH
+      PreventUserExistenceErrors: ENABLED
+      AccessTokenValidity: 1
+      IdTokenValidity: 1
+      RefreshTokenValidity: 30
+      TokenValidityUnits:
+        AccessToken: hours
+        IdToken: hours
+        RefreshToken: days
+
+  # --- DynamoDB for rate limiting ---
+  RateLimitTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: intension-rate-limits
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: pk
+          AttributeType: S
+      KeySchema:
+        - AttributeName: pk
+          KeyType: HASH
+      TimeToLiveSpecification:
+        AttributeName: expires_at
+        Enabled: true
+
+  # --- DynamoDB for conversation history ---
+  ConversationTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: intension-conversations
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: user_id
+          AttributeType: S
+        - AttributeName: conversation_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: user_id
+          KeyType: HASH
+        - AttributeName: conversation_id
+          KeyType: RANGE
+      TimeToLiveSpecification:
+        AttributeName: expires_at
+        Enabled: true
+
+  # --- Lambda function ---
+  CoachFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: intension-coach
+      Handler: backend.lambda_handler.handler
+      CodeUri: ../lambda_pkg/
+      Environment:
+        Variables:
+          USE_BEDROCK: "true"
+          COACH_DATA_DIR: data
+          ALLOWED_ORIGIN: !Ref AllowedOrigin
+          RATE_LIMIT_PER_HOUR_ANON: !Ref RateLimitPerHourAnon
+          RATE_LIMIT_PER_DAY_ANON: !Ref RateLimitPerDayAnon
+          RATE_LIMIT_PER_HOUR_AUTH: !Ref RateLimitPerHourAuth
+          RATE_LIMIT_PER_DAY_AUTH: !Ref RateLimitPerDayAuth
+          RATE_LIMIT_TABLE: !Ref RateLimitTable
+          CONVERSATION_TABLE: !Ref ConversationTable
+          COGNITO_USER_POOL_ID: !Ref UserPool
+          COGNITO_CLIENT_ID: !Ref UserPoolClient
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref RateLimitTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref ConversationTable
+        - Statement:
+            - Effect: Allow
+              Action:
+                - bedrock:InvokeModel
+              Resource:
+                - "arn:aws:bedrock:*::foundation-model/anthropic.*"
+                - "arn:aws:bedrock:us-west-2:*:inference-profile/us.anthropic.*"
+                - "arn:aws:bedrock:*:*:inference-profile/global.anthropic.*"
+      Events:
+        ChatApi:
+          Type: HttpApi
+          Properties:
+            Path: /api/chat
+            Method: POST
+            ApiId: !Ref CoachApi
+        ChatApiOptions:
+          Type: HttpApi
+          Properties:
+            Path: /api/chat
+            Method: OPTIONS
+            ApiId: !Ref CoachApi
+        ConversationsApi:
+          Type: HttpApi
+          Properties:
+            Path: /api/conversations
+            Method: GET
+            ApiId: !Ref CoachApi
+        ConversationApi:
+          Type: HttpApi
+          Properties:
+            Path: /api/conversations/{id}
+            Method: GET
+            ApiId: !Ref CoachApi
+
+  # --- HTTP API Gateway ---
+  CoachApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: prod
+      CorsConfiguration:
+        AllowOrigins:
+          - !Ref AllowedOrigin
+        AllowMethods:
+          - GET
+          - POST
+          - OPTIONS
+        AllowHeaders:
+          - Content-Type
+          - Authorization
+        MaxAge: 600
+
+Outputs:
+  ApiUrl:
+    Description: API Gateway endpoint URL
+    Value: !Sub "https://${CoachApi}.execute-api.${AWS::Region}.amazonaws.com/prod"
+  CoachFunctionArn:
+    Description: Lambda function ARN
+    Value: !GetAtt CoachFunction.Arn
+  UserPoolId:
+    Description: Cognito User Pool ID
+    Value: !Ref UserPool
+  UserPoolClientId:
+    Description: Cognito User Pool Client ID
+    Value: !Ref UserPoolClient

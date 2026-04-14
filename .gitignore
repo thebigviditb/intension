@@ -1,13 +1,18 @@
 # Audio files
-*.mp3
-*.wav
-*.m4a
+data/audio/
 
 # Transcripts (generated)
-transcripts/
+data/transcripts/
 
-# Distilled knowledge (generated)
+# Old directories (if still present)
+audio/
+transcripts/
 distilled/
+
+# Build artifacts
+lambda_pkg/
+infrastructure/.aws-sam/
+infrastructure/.api-url
 
 # Environment
 .env

@@ -1,0 +1,141 @@
+.auth-page {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 2rem;
+    background: var(--bg);
+}
+
+.auth-card {
+    width: 100%;
+    max-width: 380px;
+    display: flex;
+    flex-direction: column;
+    gap: 1.5rem;
+}
+
+.auth-brand {
+    font-size: 1.25rem;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-bottom: 0.5rem;
+}
+
+.auth-brand-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--accent);
+}
+
+.auth-card h2 {
+    font-size: 1.25rem;
+    font-weight: 600;
+    margin-bottom: 0.25rem;
+}
+
+.auth-subtitle {
+    font-size: 0.85rem;
+    color: var(--text-muted);
+    margin-bottom: 0.5rem;
+}
+
+.auth-card form {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+}
+
+.auth-card input {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    color: var(--text);
+    padding: 0.7rem 0.85rem;
+    border-radius: 8px;
+    font-family: inherit;
+    font-size: 0.92rem;
+    outline: none;
+    transition: border-color 0.15s;
+}
+
+.auth-card input:focus {
+    border-color: var(--accent);
+}
+
+.auth-card input::placeholder {
+    color: var(--text-faint);
+}
+
+.auth-btn {
+    background: var(--accent);
+    color: var(--bg);
+    border: none;
+    padding: 0.7rem;
+    border-radius: 8px;
+    font-weight: 600;
+    font-size: 0.92rem;
+    cursor: pointer;
+    transition: background 0.15s;
+    margin-top: 0.25rem;
+}
+
+.auth-btn:hover:not(:disabled) {
+    background: var(--accent-hover);
+}
+
+.auth-btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.auth-links {
+    display: flex;
+    justify-content: space-between;
+    gap: 0.5rem;
+}
+
+.auth-links button {
+    background: none;
+    border: none;
+    color: var(--text-muted);
+    font-size: 0.8rem;
+    cursor: pointer;
+    padding: 0;
+}
+
+.auth-links button:hover {
+    color: var(--text);
+}
+
+.auth-error {
+    background: #2a1515;
+    color: #e8a0a0;
+    padding: 0.6rem 0.85rem;
+    border-radius: 8px;
+    font-size: 0.85rem;
+}
+
+.auth-message {
+    background: #152a15;
+    color: #a0e8a0;
+    padding: 0.6rem 0.85rem;
+    border-radius: 8px;
+    font-size: 0.85rem;
+}
+
+.auth-skip {
+    background: none;
+    border: none;
+    color: var(--text-faint);
+    font-size: 0.82rem;
+    cursor: pointer;
+    text-align: center;
+    padding: 0.5rem;
+}
+
+.auth-skip:hover {
+    color: var(--text-muted);
+}

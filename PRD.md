@@ -1,142 +1,138 @@
 # PRD: Todd Valentine AI Coach — MVP
 
 ## Goal
-Build a minimal working pipeline that takes 2-3 Todd Valentine YouTube videos, transcribes them, and produces a chat interface where a user can describe a dating scenario and receive advice grounded in Todd's actual teachings.
-
-## Scope
-**In:** Download → Transcribe → Distill → Chat interface  
-**Out:** Vector DB, RAG pipeline, authentication, UI polish, multi-user support
-
-At MVP scale (2-3 videos), full RAG is overkill. All transcripts fit in a single LLM context window. The distilled knowledge gets passed directly as a system prompt.
+Conversational AI coach grounded in Todd Valentine's teachings. As the user describes their situation, the system identifies the most relevant videos, asks clarifying questions to disambiguate if needed, and responds using actual chunks of Todd's transcripts.
 
 ---
 
-## Phase 1: Download
+## File Structure
 
-**Tool:** `yt-dlp`
-
-Install:
 ```
-pip install yt-dlp
+/todd-coach
+  urls.txt          ← one YouTube URL per line
+  preprocess.py     ← download, transcribe, build index
+  chat.py           ← run the coach
+  /data
+    /audio          ← downloaded MP3s (gitignored)
+    /transcripts    ← raw .txt files (gitignored)
+    index.json      ← video index (committed)
 ```
-
-Download audio only (no need for video) for 3 manually chosen URLs:
-```
-yt-dlp -x --audio-format mp3 -o "%(title)s.%(ext)s" [URL]
-```
-
-**Video selection guidance:** Pick 2-3 videos that cover different parts of Todd's framework — ideally one on core mindset/intent, one on conversation/verbals, one on a specific scenario type (e.g. same-day lays, text game, or escalation). This gives the distillation pass breadth.
-
-**Output:** 3 MP3 files on local disk.
 
 ---
 
-## Phase 2: Transcribe
+## urls.txt
 
-**Tool:** OpenAI Whisper API (faster than local for 3 videos)
+One URL per line. Add more any time and re-run `preprocess.py` — it skips videos already in the index.
 
-```python
-import openai
-
-client = openai.OpenAI(api_key="YOUR_KEY")
-
-for filename in ["video1.mp3", "video2.mp3", "video3.mp3"]:
-    with open(filename, "rb") as f:
-        transcript = client.audio.transcriptions.create(
-            model="whisper-1",
-            file=f
-        )
-    with open(filename.replace(".mp3", ".txt"), "w") as out:
-        out.write(transcript.text)
 ```
-
-**Output:** 3 raw `.txt` transcript files.
+https://www.youtube.com/watch?v=pbzQORLUxo8
+https://www.youtube.com/watch?v=BqYFdCmZf1k
+https://www.youtube.com/watch?v=LWSRpGKiD6Q
+```
 
 ---
 
-## Phase 3: Distill
+## preprocess.py
 
-This is the most important step. Raw transcripts have filler, repetition, and unstructured flow. Before building the chat interface, run each transcript through Claude to extract structured knowledge.
+Runs three steps in sequence for any URL not already in `index.json`:
 
-**Distillation prompt (run once per transcript):**
+**Step 1 — Download**
+- Use `yt-dlp` to pull audio-only MP3 into `/data/audio`
+- Filename: `{video_id}__{title}.mp3`
+
+**Step 2 — Transcribe**
+- Run each new MP3 through OpenAI Whisper API
+- Save raw transcript to `/data/transcripts/{video_id}.txt`
+
+**Step 3 — Index**
+- For each new transcript, call Claude to generate a retrieval-optimized description:
 
 ```
-You are extracting structured knowledge from a transcript of a dating coach named Todd Valentine. 
+You are indexing a Todd Valentine dating coaching video for a retrieval system.
 
-Todd's framework is grounded in genuine intent, man-to-woman communication, emotional honesty, and progressive escalation. Do NOT generalize into generic dating advice — extract Todd's specific framing, terminology, and reasoning.
+Write a 2-3 sentence description that captures:
+- The specific scenario or dynamic this video addresses
+- The internal state or situation a user would need to be in for this to be relevant
+- Any named frameworks or concepts Todd introduces
 
-From this transcript, extract:
+Be specific — write for retrieval, not comprehension. "Approach anxiety" is not 
+specific enough. Describe the exact dynamic.
 
-1. CORE PRINCIPLES — Any explicit or implied rules Todd teaches (e.g. "lead with intent", "don't pre-invalidate yourself")
-2. NAMED FRAMEWORKS OR CONCEPTS — Any labeled models or mental frameworks Todd uses
-3. COMMON MISTAKES — Things Todd says men do wrong, and why they fail
-4. SCENARIO DIAGNOSES — Any specific situation Todd analyzes, what he says is going wrong, and what the correct move is
-5. VERBATIM QUOTES — Any particularly sharp or memorable lines that capture a principle concisely
-
-Format as structured markdown. Preserve Todd's voice and terminology.
-
-TRANSCRIPT:
-[paste transcript]
+TITLE: {title}
+TRANSCRIPT: {transcript}
 ```
 
-**Output:** 3 distilled `.md` files containing structured knowledge.
+- Append to `index.json`:
+```json
+[
+  {
+    "video_id": "pbzQORLUxo8",
+    "title": "How To Get The Girl Who Friendzoned You",
+    "description": "...",
+    "transcript_file": "pbzQORLUxo8.txt"
+  }
+]
+```
 
 ---
 
-## Phase 4: Chat Interface
+## chat.py
 
-Combine all 3 distilled files into a single system prompt and build a simple chat interface.
+Terminal-based conversation loop. Three possible LLM calls per user turn:
 
-**System prompt structure:**
+**Call 1 — Route**
+- Input: conversation so far + full index (titles + descriptions only)
+- Returns one of:
+  - `NEED_MORE_INFO` + follow-up question — situation too vague
+  - `DISAMBIGUATE` + list of candidate video IDs — too close to choose between
+  - `MATCHED` + 1-2 video IDs — confident match
+
+**Call 1.5 — Disambiguate** *(only if `DISAMBIGUATE`)*
+- Input: candidate videos' titles + descriptions
+- Generates one pointed question that distinguishes between them
+- Framed around the user's internal experience, not external logistics
+  - ✓ "Do you feel more anxious about what to say, or about walking up in the first place?"
+  - ✗ "Is this a day approach or a night approach?"
+- User answers → appended to conversation → Call 1 re-runs → resolves to `MATCHED`
+
+**Call 2 — Respond** *(only if `MATCHED`)*
+- Input: conversation so far + full transcripts of matched videos
+- Pulls the most relevant contiguous chunks and responds in Todd's language
+- Asks one follow-up diagnostic question if more detail would sharpen the diagnosis
+
+**System prompt for Call 2:**
 ```
-You are an AI dating coach trained exclusively on the teachings of Todd Valentine. 
+You are an AI dating coach trained on Todd Valentine's teachings.
+The transcripts of the most relevant videos are below.
 
-When a user describes a scenario, you:
-1. Diagnose what is actually happening (not what the user thinks is happening)
-2. Identify the specific mistake or opportunity
-3. Recommend the concrete move, grounded in Todd's framework
-4. Explain the WHY using Todd's reasoning, not generic logic
+HOW TO RESPOND:
+- Ground your response in the actual transcript. Pull contiguous chunks where 
+  Todd explains the dynamic — do not paraphrase into generic advice.
+- Use Todd's exact words where they fit. The user should feel like they're 
+  getting Todd's diagnosis, not a summary of it.
+- Diagnose what was ACTUALLY happening, not what the user thinks happened.
+- Speak directly. No hedging. If the user has the wrong frame, say so first.
+- If you still need one more detail to sharpen the diagnosis, ask it.
 
-You speak directly. No hedging, no life-coach softness. If the user is wrong about something, say so.
-
-Never invent advice Todd didn't teach. If a scenario falls outside the extracted knowledge, say so and reason from first principles of his framework.
-
---- TODD'S TEACHINGS ---
-[paste all 3 distilled .md files here]
+--- RELEVANT TRANSCRIPTS ---
+{transcripts}
 ```
 
-**Interface options (pick one):**
-- **Claude Artifact** — paste system prompt + build a simple React chat UI that calls the Anthropic API. Fastest to ship.
-- **OpenAI Playground** — paste system prompt, use GPT-4. Zero code.
-- **Simple Python script** — terminal-based chat loop. 20 lines of code.
+---
 
-**Recommended for today:** Claude Artifact with API call. Gives you a shareable link immediately.
+## Success Criteria
+
+- [ ] Adding a URL to `urls.txt` and re-running `preprocess.py` just works
+- [ ] Disambiguation questions feel diagnostic, not like search filters
+- [ ] Responses contain recognizable Todd language, not generic dating advice
+- [ ] At least one response triggers the "oh god, that's exactly what I did" reaction
 
 ---
 
-## Success Criteria for MVP
+## Scaling
 
-- [ ] User can type a free-text scenario
-- [ ] Response cites or clearly reflects Todd's framework (not generic advice)
-- [ ] Response is direct in tone — matches Todd's register
-- [ ] At least one response passes the gut-check: "Todd would actually say this"
+Adding the full corpus later requires only:
+1. Paste all URLs into `urls.txt`
+2. Run `preprocess.py` — it handles the rest incrementally
 
----
-
-## What This MVP Is NOT
-
-- Not production-ready
-- Not scalable beyond ~3-5 videos in context (vector DB needed beyond that)
-- Not a product yet — it's a proof of concept to validate that the distillation approach works
-
----
-
-## Immediate Next Steps
-
-1. Choose 3 videos from Sergio Sorokin's channel (pick diverse topics)
-2. Run yt-dlp to download as MP3
-3. Transcribe with Whisper
-4. Run distillation prompt on each transcript
-5. Build chat artifact
-
-Estimated time: 3-5 hours today, mostly waiting on downloads and transcription.
+No architecture changes needed.
