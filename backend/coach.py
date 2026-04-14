@@ -18,23 +18,56 @@ from dataclasses import dataclass
 from typing import Literal
 
 DEFAULT_DATA_DIR = os.environ.get("COACH_DATA_DIR", "data")
+DATA_BUCKET = os.environ.get("DATA_BUCKET", "")
 USE_BEDROCK = os.environ.get("USE_BEDROCK", "").lower() in ("true", "1", "yes")
 
 # Bedrock uses a different model ID format
 MODEL_ANTHROPIC = "claude-sonnet-4-20250514"
 MODEL_BEDROCK = "global.anthropic.claude-sonnet-4-20250514-v1:0"
 
-ROUTE_SYSTEM = """You are a routing system for a Todd Valentine AI dating coach.
+ROUTE_SYSTEM = """You are a diagnostic routing system for an AI dating coach.
 
 You will receive the user's conversation so far and an index of available videos \
-(titles + descriptions). Your job is to determine which video(s) best match the \
-user's situation.
+(titles + descriptions). Your job is to figure out what ACTUALLY happened in the \
+user's situation, then match it to the most relevant video(s).
+
+BEFORE MATCHING, DIAGNOSE. When a user describes a situation, you're trying to \
+understand the underlying dynamic. Think about:
+
+- What was the emotional arc of the interaction? Did it start well and decay, \
+was it flat throughout, was there a clear moment something shifted?
+- What was the user's internal state? Were they reactive, nervous, performing, \
+checked out, trying too hard? Their mindset drives their behavior more than \
+the specifics of what they said.
+- Where was the tension (or lack of it)? Was the user creating any push-pull, \
+or were they being agreeable and safe? Was there any edge to the interaction?
+- What was the inflection point? If something went wrong, what was happening \
+right before the shift? The user may not have noticed it in the moment.
+
+Your diagnostic questions should probe these layers. You want to understand what \
+the interaction FELT like, not just what happened logistically.
+
+GOOD diagnostic questions:
+- "Was there a moment where you felt the energy shift? Like she went from \
+engaged to just being polite?"
+- "Were you leading the conversation, or mostly reacting to what she was giving you?"
+- "Did it feel like there was any tension between you, or was it more like a \
+friendly chat?"
+- "What were you talking about right before things went sideways?"
+- "When things stalled, what was going through your head?"
+- "Did she seem like she was testing you at any point? What did you do?"
+
+BAD diagnostic questions (too logistical, too surface-level):
+- "Was this during the day or night?"
+- "How old is she?"
+- "What did you say word for word?"
+- "Where were you standing?"
 
 Respond with EXACTLY one of these formats (no other text):
 
-1. If the user's situation is too vague to match:
+1. If you don't yet understand the dynamic well enough to match:
 NEED_MORE_INFO
-<a single diagnostic question to ask the user>
+<a single diagnostic question probing the most unclear aspect of the situation>
 
 2. If 2-3 videos are close and you can't confidently pick:
 DISAMBIGUATE
@@ -147,28 +180,54 @@ class Coach:
 
     def __init__(self, data_dir: str = DEFAULT_DATA_DIR, api_key: str | None = None):
         self.data_dir = data_dir
-        self.index_file = os.path.join(data_dir, "index.json")
-        self.transcript_dir = os.path.join(data_dir, "transcripts")
         self.client = _create_client(api_key)
-        self.index = self._load_index()
+        self._s3 = None
         self._transcript_cache: dict[str, str] = {}
+
+        if DATA_BUCKET:
+            self._s3 = self._create_s3_client()
+
+        self.index = self._load_index()
+
+    @staticmethod
+    def _create_s3_client():
+        import boto3
+        return boto3.client("s3")
 
     # ---------- Loading ----------
 
+    def _read_s3(self, key: str) -> str:
+        resp = self._s3.get_object(Bucket=DATA_BUCKET, Key=key)
+        return resp["Body"].read().decode("utf-8")
+
     def _load_index(self) -> list[dict]:
-        if not os.path.exists(self.index_file):
+        if self._s3:
+            try:
+                return json.loads(self._read_s3("index.json"))
+            except Exception as e:
+                raise FileNotFoundError(
+                    f"Could not load index.json from s3://{DATA_BUCKET}: {e}"
+                )
+        # Local fallback
+        index_file = os.path.join(self.data_dir, "index.json")
+        if not os.path.exists(index_file):
             raise FileNotFoundError(
-                f"No index found at {self.index_file}. Run preprocess.py first."
+                f"No index found at {index_file}. Run preprocess.py first."
             )
-        with open(self.index_file) as f:
+        with open(index_file) as f:
             return json.load(f)
 
     def _load_transcript(self, transcript_file: str) -> str:
         if transcript_file in self._transcript_cache:
             return self._transcript_cache[transcript_file]
-        path = os.path.join(self.transcript_dir, transcript_file)
-        with open(path) as f:
-            text = f.read()
+
+        if self._s3:
+            text = self._read_s3(f"transcripts/{transcript_file}")
+        else:
+            path = os.path.join(self.data_dir, "transcripts", transcript_file)
+            with open(path) as f:
+                text = f.read()
+
         self._transcript_cache[transcript_file] = text
         return text
 

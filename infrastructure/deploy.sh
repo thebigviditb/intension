@@ -46,17 +46,15 @@ deploy_backend() {
 
     cd "$PROJECT_DIR"
 
-    # Assemble a clean Lambda package directory
+    # Assemble a clean Lambda package directory (code only, no data)
     log "Assembling Lambda package..."
     rm -rf lambda_pkg
-    mkdir -p lambda_pkg/backend lambda_pkg/data
+    mkdir -p lambda_pkg/backend
 
     cp backend/__init__.py lambda_pkg/backend/
     cp backend/coach.py lambda_pkg/backend/
     cp backend/lambda_handler.py lambda_pkg/backend/
     cp backend/requirements.txt lambda_pkg/requirements.txt
-    cp -r data/index.json lambda_pkg/data/
-    cp -r data/transcripts lambda_pkg/data/
 
     cd "$SCRIPT_DIR"
 

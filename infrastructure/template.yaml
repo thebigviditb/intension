@@ -106,6 +106,17 @@ Resources:
         AttributeName: expires_at
         Enabled: true
 
+  # --- S3 bucket for transcripts and index ---
+  DataBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub "intension-data-${AWS::AccountId}"
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+
   # --- Lambda function ---
   CoachFunction:
     Type: AWS::Serverless::Function
@@ -116,7 +127,7 @@ Resources:
       Environment:
         Variables:
           USE_BEDROCK: "true"
-          COACH_DATA_DIR: data
+          DATA_BUCKET: !Ref DataBucket
           ALLOWED_ORIGIN: !Ref AllowedOrigin
           RATE_LIMIT_PER_HOUR_ANON: !Ref RateLimitPerHourAnon
           RATE_LIMIT_PER_DAY_ANON: !Ref RateLimitPerDayAnon
@@ -131,6 +142,8 @@ Resources:
             TableName: !Ref RateLimitTable
         - DynamoDBCrudPolicy:
             TableName: !Ref ConversationTable
+        - S3ReadPolicy:
+            BucketName: !Ref DataBucket
         - Statement:
             - Effect: Allow
               Action:
@@ -195,3 +208,6 @@ Outputs:
   UserPoolClientId:
     Description: Cognito User Pool Client ID
     Value: !Ref UserPoolClient
+  DataBucketName:
+    Description: S3 bucket for transcripts and index
+    Value: !Ref DataBucket
