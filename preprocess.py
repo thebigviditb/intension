@@ -125,7 +125,9 @@ def preprocess():
         return
 
     with open(URLS_FILE) as f:
-        urls = [line.strip() for line in f if line.strip() and not line.startswith("#")]
+        urls = list(dict.fromkeys(
+            line.strip() for line in f if line.strip() and not line.startswith("#")
+        ))
 
     if not urls:
         print(f"{URLS_FILE} is empty.")

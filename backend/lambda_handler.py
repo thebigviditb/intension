@@ -30,10 +30,10 @@ Environment variables:
 import json
 import os
 import time
-import uuid
 from typing import Any
 
-from backend.coach import Coach
+from backend.coach import Coach, _call_llm
+from backend import memory
 
 # ---------- Config ----------
 
@@ -48,6 +48,7 @@ RATE_LIMIT_TABLE = os.environ.get("RATE_LIMIT_TABLE")
 CONVERSATION_TABLE = os.environ.get("CONVERSATION_TABLE")
 COGNITO_USER_POOL_ID = os.environ.get("COGNITO_USER_POOL_ID")
 COGNITO_CLIENT_ID = os.environ.get("COGNITO_CLIENT_ID")
+ACTIONS_TABLE = os.environ.get("ACTIONS_TABLE")
 AWS_REGION = os.environ.get("AWS_REGION", "us-west-2")
 
 # ---------- Lazy singletons ----------
@@ -55,6 +56,7 @@ AWS_REGION = os.environ.get("AWS_REGION", "us-west-2")
 _coach: Coach | None = None
 _ddb_rate = None
 _ddb_conv = None
+_ddb_actions = None
 _jwks = None
 
 
@@ -84,6 +86,13 @@ def get_conv_table():
     return _ddb_conv
 
 
+def get_actions_table():
+    global _ddb_actions
+    if _ddb_actions is None and ACTIONS_TABLE:
+        _ddb_actions = _get_ddb_resource().Table(ACTIONS_TABLE)
+    return _ddb_actions
+
+
 # ---------- JWT verification ----------
 
 def _get_jwks():
@@ -107,8 +116,6 @@ def _verify_token(token: str) -> dict | None:
     """
     try:
         import base64
-        import hashlib
-        import hmac
 
         # Decode without verification first to get header
         parts = token.split(".")
@@ -117,7 +124,6 @@ def _verify_token(token: str) -> dict | None:
 
         # Decode header
         header = json.loads(base64.urlsafe_b64decode(parts[0] + "=="))
-        kid = header.get("kid")
         alg = header.get("alg")
 
         if alg != "RS256":
@@ -168,7 +174,7 @@ def _extract_user(event: dict) -> dict | None:
 def _cors_headers() -> dict[str, str]:
     return {
         "Access-Control-Allow-Origin": ALLOWED_ORIGIN,
-        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS",
         "Access-Control-Allow-Headers": "Content-Type, Authorization",
         "Content-Type": "application/json",
     }
@@ -340,37 +346,13 @@ def _parse_chat_body(event: dict) -> tuple[dict | None, str | None]:
         return None, "Request body must be a JSON object."
 
     message = data.get("message")
-    history = data.get("history", [])
-    conversation_id = data.get("conversation_id")
 
     if not isinstance(message, str) or not message.strip():
         return None, "Message is required."
     if len(message) > MAX_MESSAGE_LEN:
         return None, f"Message too long (max {MAX_MESSAGE_LEN} characters)."
-    if not isinstance(history, list):
-        return None, "History must be a list."
-    if len(history) > MAX_HISTORY_LEN:
-        return None, f"History too long (max {MAX_HISTORY_LEN} turns)."
 
-    clean_history = []
-    for turn in history:
-        if not isinstance(turn, dict):
-            return None, "Invalid history entry."
-        role = turn.get("role")
-        content = turn.get("content")
-        if role not in ("user", "assistant"):
-            return None, "Invalid role in history."
-        if not isinstance(content, str):
-            return None, "Invalid content in history."
-        if len(content) > MAX_MESSAGE_LEN * 4:
-            return None, "History entry too long."
-        clean_history.append({"role": role, "content": content})
-
-    return {
-        "message": message.strip(),
-        "history": clean_history,
-        "conversation_id": conversation_id or str(uuid.uuid4()),
-    }, None
+    return {"message": message.strip()}, None
 
 
 def _client_ip(event: dict) -> str:
@@ -391,39 +373,74 @@ def _route_method(event: dict) -> str:
 
 def _handle_chat(event: dict) -> dict:
     user = _extract_user(event)
-    is_auth = user is not None
+    if not user:
+        return _response(401, {"error": "Sign in to chat."})
 
     body, err = _parse_chat_body(event)
     if err:
         return _response(400, {"error": err})
     assert body is not None
 
-    # Rate limit: by user_id if auth, by IP if anon
-    rate_key = user["user_id"] if is_auth else _client_ip(event)
-    allowed, reason = _check_rate_limit(rate_key, is_auth)
+    # Rate limit by user_id
+    allowed, reason = _check_rate_limit(user["user_id"], True)
     if not allowed:
         return _response(429, {"error": reason})
 
     try:
         coach = get_coach()
-        result = coach.handle_turn(body["history"], body["message"])
+        user_id = user["user_id"]
+
+        # Load memory
+        mem = memory.load_memory(user_id)
+
+        # If enough time has passed, compress the old session into summary
+        if memory.detect_new_session(mem["last_updated"]) and mem["current_session"]:
+            llm_client = coach.client
+            def llm_call(system, messages, max_tokens):
+                return _call_llm(llm_client, system, messages, max_tokens)
+            new_summary = memory.compress_session(
+                mem["summary"], mem["current_session"], llm_call
+            )
+            mem["summary"] = new_summary
+            mem["current_session"] = []
+
+        # Build context: summary + current session messages
+        history_for_coach = mem["current_session"]
+
+        # Run coach with memory-aware context
+        result = coach.handle_turn(history_for_coach, body["message"], user_summary=mem["summary"])
+
+        # Append to current session
+        mem["current_session"].append({"role": "user", "content": body["message"]})
+        mem["current_session"].append({"role": "assistant", "content": result.reply})
+
+        # Check if we should compress mid-session
+        if memory.should_compress(mem["current_session"]):
+            llm_client = coach.client
+            def llm_call_mid(system, messages, max_tokens):
+                return _call_llm(llm_client, system, messages, max_tokens)
+            new_summary = memory.compress_session(
+                mem["summary"], mem["current_session"], llm_call_mid
+            )
+            mem["summary"] = new_summary
+            mem["current_session"] = []
+
+        # Save memory
+        memory.save_memory(user_id, mem["summary"], mem["current_session"])
+
     except Exception as e:
         print(f"Coach error: {e}")
         return _response(500, {"error": "Something went wrong processing your message."})
 
-    # Save conversation for authenticated users
-    if is_auth:
-        updated_messages = body["history"] + [
-            {"role": "user", "content": body["message"]},
-            {"role": "assistant", "content": result.reply},
-        ]
-        _save_conversation(user["user_id"], body["conversation_id"], updated_messages)
-
-    return _response(200, {
+    response_body = {
         "reply": result.reply,
         "action": result.action,
-        "conversation_id": body["conversation_id"],
-    })
+    }
+    if result.proposed_action:
+        response_body["proposed_action"] = result.proposed_action
+        if result.estimated_minutes:
+            response_body["estimated_minutes"] = result.estimated_minutes
+    return _response(200, response_body)
 
 
 def _handle_list_conversations(event: dict) -> dict:
@@ -456,6 +473,195 @@ def _handle_get_conversation(event: dict) -> dict:
     })
 
 
+# ---------- Actions ----------
+
+def _handle_create_action(event: dict) -> dict:
+    user = _extract_user(event)
+    if not user:
+        return _response(401, {"error": "Sign in required."})
+    try:
+        raw = event.get("body") or "{}"
+        if event.get("isBase64Encoded"):
+            import base64
+            raw = base64.b64decode(raw).decode("utf-8")
+        data = json.loads(raw)
+    except (json.JSONDecodeError, ValueError):
+        return _response(400, {"error": "Invalid JSON body."})
+    text = data.get("text", "").strip()
+    estimated_minutes = data.get("estimated_minutes")
+    if not text:
+        return _response(400, {"error": "Action text required."})
+    import uuid
+    table = get_actions_table()
+    if not table:
+        return _response(500, {"error": "Actions not configured."})
+    action_id = str(uuid.uuid4())
+    now = int(time.time())
+    item = {
+        "user_id": user["user_id"],
+        "action_id": action_id,
+        "text": text,
+        "status": "pending",
+        "created_at": now,
+        "completed_at": 0,
+    }
+    if estimated_minutes is not None:
+        item["estimated_minutes"] = int(estimated_minutes)
+    table.put_item(Item=item)
+    return _response(201, {"action_id": action_id, "text": text, "status": "pending", "estimated_minutes": estimated_minutes})
+
+
+def _handle_list_actions(event: dict) -> dict:
+    user = _extract_user(event)
+    if not user:
+        return _response(401, {"error": "Sign in required."})
+    table = get_actions_table()
+    if not table:
+        return _response(200, {"actions": []})
+    try:
+        resp = table.query(
+            KeyConditionExpression="user_id = :uid",
+            ExpressionAttributeValues={":uid": user["user_id"]},
+        )
+        items = resp.get("Items", [])
+        items.sort(key=lambda x: int(x.get("created_at", 0)), reverse=True)
+        return _response(200, {"actions": [
+            {
+                "action_id": i["action_id"],
+                "text": i["text"],
+                "status": i["status"],
+                "created_at": int(i["created_at"]),
+                "completed_at": int(i.get("completed_at", 0)),
+                "estimated_minutes": int(i["estimated_minutes"]) if i.get("estimated_minutes") else None,
+            }
+            for i in items
+        ]})
+    except Exception as e:
+        print(f"Failed to list actions: {e}")
+        return _response(500, {"error": "Failed to load actions."})
+
+
+def _handle_update_action(event: dict) -> dict:
+    user = _extract_user(event)
+    if not user:
+        return _response(401, {"error": "Sign in required."})
+    path = _route_path(event)
+    action_id = path.split("/")[-1]
+    try:
+        raw = event.get("body") or "{}"
+        if event.get("isBase64Encoded"):
+            import base64
+            raw = base64.b64decode(raw).decode("utf-8")
+        data = json.loads(raw)
+    except (json.JSONDecodeError, ValueError):
+        return _response(400, {"error": "Invalid JSON body."})
+    new_status = data.get("status")
+    if new_status not in ("pending", "completed"):
+        return _response(400, {"error": "Status must be 'pending' or 'completed'."})
+    table = get_actions_table()
+    if not table:
+        return _response(500, {"error": "Actions not configured."})
+    now = int(time.time())
+    table.update_item(
+        Key={"user_id": user["user_id"], "action_id": action_id},
+        UpdateExpression="SET #s = :s, completed_at = :ca",
+        ExpressionAttributeNames={"#s": "status"},
+        ExpressionAttributeValues={
+            ":s": new_status,
+            ":ca": now if new_status == "completed" else 0,
+        },
+    )
+    # Inject completion into memory so the coach knows
+    if new_status == "completed":
+        try:
+            resp = table.get_item(Key={"user_id": user["user_id"], "action_id": action_id})
+            action_text = resp.get("Item", {}).get("text", "")
+            if action_text:
+                mem = memory.load_memory(user["user_id"])
+                mem["current_session"].append({
+                    "role": "user",
+                    "content": f'[SYSTEM: The user completed their action: "{action_text}"]'
+                })
+                memory.save_memory(user["user_id"], mem["summary"], mem["current_session"])
+        except Exception as e:
+            print(f"Failed to inject action completion into memory: {e}")
+    return _response(200, {"action_id": action_id, "status": new_status})
+
+
+def _handle_delete_action(event: dict) -> dict:
+    user = _extract_user(event)
+    if not user:
+        return _response(401, {"error": "Sign in required."})
+    path = _route_path(event)
+    action_id = path.split("/")[-1]
+    table = get_actions_table()
+    if not table:
+        return _response(500, {"error": "Actions not configured."})
+    try:
+        table.delete_item(Key={"user_id": user["user_id"], "action_id": action_id})
+    except Exception as e:
+        print(f"Failed to delete action: {e}")
+        return _response(500, {"error": "Failed to delete action."})
+    return _response(200, {"deleted": True})
+
+
+# ---------- Account reset ----------
+
+def _handle_account_reset(event: dict) -> dict:
+    user = _extract_user(event)
+    if not user:
+        return _response(401, {"error": "Sign in required."})
+    user_id = user["user_id"]
+
+    # Delete memory
+    try:
+        mem_table = _get_ddb_resource().Table(MEMORY_TABLE) if MEMORY_TABLE else None
+        if mem_table:
+            mem_table.delete_item(Key={"user_id": user_id})
+    except Exception as e:
+        print(f"Failed to delete memory: {e}")
+
+    # Delete all conversations
+    try:
+        conv_table = get_conv_table()
+        if conv_table:
+            resp = conv_table.query(
+                KeyConditionExpression="user_id = :uid",
+                ExpressionAttributeValues={":uid": user_id},
+                ProjectionExpression="user_id, conversation_id",
+            )
+            with conv_table.batch_writer() as batch:
+                for item in resp.get("Items", []):
+                    batch.delete_item(Key={"user_id": item["user_id"], "conversation_id": item["conversation_id"]})
+    except Exception as e:
+        print(f"Failed to delete conversations: {e}")
+
+    # Delete all actions
+    try:
+        actions_table = get_actions_table()
+        if actions_table:
+            resp = actions_table.query(
+                KeyConditionExpression="user_id = :uid",
+                ExpressionAttributeValues={":uid": user_id},
+                ProjectionExpression="user_id, action_id",
+            )
+            with actions_table.batch_writer() as batch:
+                for item in resp.get("Items", []):
+                    batch.delete_item(Key={"user_id": item["user_id"], "action_id": item["action_id"]})
+    except Exception as e:
+        print(f"Failed to delete actions: {e}")
+
+    # Delete rate limit entry
+    try:
+        rate_table = get_rate_table()
+        if rate_table:
+            rate_table.delete_item(Key={"pk": user_id})
+    except Exception as e:
+        print(f"Failed to delete rate limit: {e}")
+
+    return _response(200, {"reset": True})
+
+
 # ---------- Entry point ----------
 
 def handler(event: dict, context: Any) -> dict:
@@ -471,5 +677,15 @@ def handler(event: dict, context: Any) -> dict:
         return _handle_list_conversations(event)
     elif "/api/conversations/" in path and method == "GET":
         return _handle_get_conversation(event)
+    elif path.endswith("/api/actions") and method == "GET":
+        return _handle_list_actions(event)
+    elif path.endswith("/api/actions") and method == "POST":
+        return _handle_create_action(event)
+    elif "/api/actions/" in path and method == "PATCH":
+        return _handle_update_action(event)
+    elif "/api/actions/" in path and method == "DELETE":
+        return _handle_delete_action(event)
+    elif path.endswith("/api/account/reset") and method == "POST":
+        return _handle_account_reset(event)
     else:
         return _response(404, {"error": "Not found."})

@@ -1,7 +1,7 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import './MessageList.css';
 
-export default function MessageList({ messages, busy }) {
+export default function MessageList({ messages, busy, onAcceptAction }) {
     const endRef = useRef(null);
 
     useEffect(() => {
@@ -11,13 +11,22 @@ export default function MessageList({ messages, busy }) {
     return (
         <div className="messages">
             {messages.map((msg, i) => (
-                <div key={i} className={`msg-row ${msg.role}`}>
-                    {msg.role === 'assistant' && (
-                        <div className="msg-role">Intension</div>
-                    )}
-                    <div className={`msg ${msg.role === 'error' ? 'error' : ''}`}>
-                        {msg.content}
+                <div key={i}>
+                    <div className={`msg-row ${msg.role}`}>
+                        {msg.role === 'assistant' && (
+                            <div className="msg-role">Intension</div>
+                        )}
+                        <div className={`msg ${msg.role === 'error' ? 'error' : ''}`}>
+                            {msg.content}
+                        </div>
                     </div>
+                    {msg.proposedAction && (
+                        <ActionCard
+                            text={msg.proposedAction}
+                            estimatedMinutes={msg.estimatedMinutes}
+                            onAccept={onAcceptAction}
+                        />
+                    )}
                 </div>
             ))}
             {busy && (
@@ -27,6 +36,38 @@ export default function MessageList({ messages, busy }) {
                 </div>
             )}
             <div ref={endRef} />
+        </div>
+    );
+}
+
+function ActionCard({ text, estimatedMinutes, onAccept }) {
+    const [accepted, setAccepted] = useState(false);
+
+    const handleAccept = async () => {
+        if (accepted) return;
+        const success = await onAccept?.(text, estimatedMinutes);
+        if (success) setAccepted(true);
+    };
+
+    return (
+        <div className="action-card">
+            <div className="action-card-label">Suggested action</div>
+            <div className="action-card-text">{text}</div>
+            {estimatedMinutes && (
+                <div className="action-card-time">
+                    {estimatedMinutes < 60
+                        ? `~${estimatedMinutes} min`
+                        : `~${Math.floor(estimatedMinutes / 60)}h${estimatedMinutes % 60 ? ` ${estimatedMinutes % 60}m` : ''}`
+                    }
+                </div>
+            )}
+            {accepted ? (
+                <div className="action-card-accepted">Added to your actions</div>
+            ) : (
+                <button className="action-card-btn" onClick={handleAccept}>
+                    Accept challenge
+                </button>
+            )}
         </div>
     );
 }

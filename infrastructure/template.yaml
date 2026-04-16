@@ -106,6 +106,23 @@ Resources:
         AttributeName: expires_at
         Enabled: true
 
+  # --- DynamoDB for actions ---
+  ActionsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: intension-actions
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: user_id
+          AttributeType: S
+        - AttributeName: action_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: user_id
+          KeyType: HASH
+        - AttributeName: action_id
+          KeyType: RANGE
+
   # --- S3 bucket for transcripts and index ---
   DataBucket:
     Type: AWS::S3::Bucket
@@ -116,6 +133,19 @@ Resources:
         BlockPublicPolicy: true
         IgnorePublicAcls: true
         RestrictPublicBuckets: true
+
+  # --- DynamoDB for user memory ---
+  MemoryTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: intension-memory
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: user_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: user_id
+          KeyType: HASH
 
   # --- Lambda function ---
   CoachFunction:
@@ -135,6 +165,8 @@ Resources:
           RATE_LIMIT_PER_DAY_AUTH: !Ref RateLimitPerDayAuth
           RATE_LIMIT_TABLE: !Ref RateLimitTable
           CONVERSATION_TABLE: !Ref ConversationTable
+          MEMORY_TABLE: !Ref MemoryTable
+          ACTIONS_TABLE: !Ref ActionsTable
           COGNITO_USER_POOL_ID: !Ref UserPool
           COGNITO_CLIENT_ID: !Ref UserPoolClient
       Policies:
@@ -142,6 +174,10 @@ Resources:
             TableName: !Ref RateLimitTable
         - DynamoDBCrudPolicy:
             TableName: !Ref ConversationTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref MemoryTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref ActionsTable
         - S3ReadPolicy:
             BucketName: !Ref DataBucket
         - Statement:
@@ -177,6 +213,36 @@ Resources:
             Path: /api/conversations/{id}
             Method: GET
             ApiId: !Ref CoachApi
+        ActionsListApi:
+          Type: HttpApi
+          Properties:
+            Path: /api/actions
+            Method: GET
+            ApiId: !Ref CoachApi
+        ActionsCreateApi:
+          Type: HttpApi
+          Properties:
+            Path: /api/actions
+            Method: POST
+            ApiId: !Ref CoachApi
+        ActionsUpdateApi:
+          Type: HttpApi
+          Properties:
+            Path: /api/actions/{id}
+            Method: PATCH
+            ApiId: !Ref CoachApi
+        ActionsDeleteApi:
+          Type: HttpApi
+          Properties:
+            Path: /api/actions/{id}
+            Method: DELETE
+            ApiId: !Ref CoachApi
+        AccountResetApi:
+          Type: HttpApi
+          Properties:
+            Path: /api/account/reset
+            Method: POST
+            ApiId: !Ref CoachApi
 
   # --- HTTP API Gateway ---
   CoachApi:
@@ -189,6 +255,8 @@ Resources:
         AllowMethods:
           - GET
           - POST
+          - PATCH
+          - DELETE
           - OPTIONS
         AllowHeaders:
           - Content-Type

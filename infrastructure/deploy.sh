@@ -54,6 +54,7 @@ deploy_backend() {
     cp backend/__init__.py lambda_pkg/backend/
     cp backend/coach.py lambda_pkg/backend/
     cp backend/lambda_handler.py lambda_pkg/backend/
+    cp backend/memory.py lambda_pkg/backend/
     cp backend/requirements.txt lambda_pkg/requirements.txt
 
     cd "$SCRIPT_DIR"

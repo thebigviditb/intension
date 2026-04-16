@@ -55,3 +55,58 @@
     color: var(--text-muted);
     font-size: 0.88rem;
 }
+
+/* Action card */
+
+.action-card {
+    margin-top: 0.75rem;
+    padding: 0.85rem 1rem;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    max-width: 400px;
+}
+
+.action-card-label {
+    font-size: 0.68rem;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--accent);
+    font-weight: 600;
+    margin-bottom: 0.4rem;
+}
+
+.action-card-text {
+    font-size: 0.9rem;
+    color: var(--text);
+    line-height: 1.5;
+    margin-bottom: 0.4rem;
+}
+
+.action-card-time {
+    font-size: 0.78rem;
+    color: var(--text-muted);
+    margin-bottom: 0.65rem;
+}
+
+.action-card-btn {
+    background: var(--accent);
+    color: var(--bg);
+    border: none;
+    padding: 0.45rem 1rem;
+    border-radius: 6px;
+    font-weight: 600;
+    font-size: 0.82rem;
+    cursor: pointer;
+    transition: background 0.15s;
+}
+
+.action-card-btn:hover {
+    background: var(--accent-hover);
+}
+
+.action-card-accepted {
+    font-size: 0.8rem;
+    color: var(--accent);
+    font-weight: 600;
+}

@@ -120,6 +120,9 @@ full breakdown?" or "I can give you just the first step to start. Sound good?" \
 Default to the shorter version and let the user ask for more.
 - Only use verbatim phrases from the transcripts below. Never fabricate quotes.
 - NEVER use em dashes. Use commas, periods, or separate sentences instead.
+- You have a propose_action tool available. Use it when the conversation reaches a \
+natural point where the user has a clear next step. The action should be specific \
+and doable, not vague. Not every response needs one.
 
 --- RELEVANT TRANSCRIPTS ---
 {transcripts}"""
@@ -133,6 +136,8 @@ class CoachResponse:
     reply: str
     history: list[dict]
     action: Action  # which branch was taken, useful for logging/metrics
+    proposed_action: str | None = None  # real-world action suggested via tool call
+    estimated_minutes: int | None = None  # LLM-estimated time to complete
 
 
 def _create_client(api_key: str | None = None):
@@ -145,31 +150,86 @@ def _create_client(api_key: str | None = None):
         return anthropic.Anthropic(api_key=api_key) if api_key else anthropic.Anthropic()
 
 
-def _call_llm(client, system: str, messages: list[dict], max_tokens: int) -> str:
-    """Unified LLM call that works with both Anthropic API and Bedrock."""
+PROPOSE_ACTION_TOOL = {
+    "name": "propose_action",
+    "description": (
+        "Suggest a concrete, low-stakes real-world action for the user to try "
+        "before your next conversation. Only call this when the conversation has "
+        "reached a natural point where the user has a clear next step. The action "
+        "should be specific and doable (e.g. 'Go ask one stranger for directions today') "
+        "not vague (e.g. 'Work on your confidence')."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "action": {
+                "type": "string",
+                "description": "A single-sentence, specific action the user should try."
+            },
+            "estimated_minutes": {
+                "type": "integer",
+                "description": "Estimated time in minutes to complete this action."
+            }
+        },
+        "required": ["action", "estimated_minutes"]
+    }
+}
+
+
+def _call_llm(client, system: str, messages: list[dict], max_tokens: int, tools: list | None = None) -> dict:
+    """
+    Unified LLM call. Returns the full response content (list of content blocks).
+    When tools is None, returns just the text as a string for backward compat.
+    When tools is provided, returns {"text": str, "tool_calls": list[dict]}.
+    """
     if USE_BEDROCK:
-        body = json.dumps({
+        body = {
             "anthropic_version": "bedrock-2023-05-31",
             "max_tokens": max_tokens,
             "system": system,
             "messages": messages,
-        })
+        }
+        if tools:
+            body["tools"] = tools
         response = client.invoke_model(
             modelId=MODEL_BEDROCK,
             contentType="application/json",
             accept="application/json",
-            body=body,
+            body=json.dumps(body),
         )
         result = json.loads(response["body"].read())
-        return result["content"][0]["text"]
+        content = result.get("content", [])
     else:
-        response = client.messages.create(
-            model=MODEL_ANTHROPIC,
-            max_tokens=max_tokens,
-            system=system,
-            messages=messages,
-        )
-        return response.content[0].text
+        kwargs = {
+            "model": MODEL_ANTHROPIC,
+            "max_tokens": max_tokens,
+            "system": system,
+            "messages": messages,
+        }
+        if tools:
+            kwargs["tools"] = tools
+        response = client.messages.create(**kwargs)
+        content = [
+            {"type": b.type, **({"text": b.text} if b.type == "text" else {"name": b.name, "input": b.input})}
+            for b in response.content
+        ]
+
+    if not tools:
+        # Backward compat: return just the text
+        for block in content:
+            if block.get("type") == "text":
+                return block["text"]
+        return ""
+
+    # Extract text and tool calls
+    text = ""
+    tool_calls = []
+    for block in content:
+        if block.get("type") == "text":
+            text += block.get("text", "")
+        elif block.get("type") == "tool_use":
+            tool_calls.append({"name": block["name"], "input": block["input"]})
+    return {"text": text, "tool_calls": tool_calls}
 
 
 class Coach:
@@ -262,31 +322,62 @@ class Coach:
 
     # ---------- LLM calls ----------
 
-    def _call_route(self, messages: list[dict]) -> tuple[Action, list[str]]:
+    @staticmethod
+    def _build_memory_prefix(user_summary: str) -> str:
+        if not user_summary:
+            return ""
+        return f"""--- USER HISTORY ---
+You have an ongoing coaching relationship with this user. Here is what you know \
+about them from past sessions:
+
+{user_summary}
+
+Use this context to inform your responses. Reference past situations when relevant. \
+If the user mentions something you've discussed before, acknowledge it. \
+If you see that the user completed an action, acknowledge it and ask how it went. \
+This is a key coaching moment.
+
+---
+
+"""
+
+    def _call_route(self, messages: list[dict], user_summary: str = "") -> tuple[Action, list[str]]:
+        system = self._build_memory_prefix(user_summary) + ROUTE_SYSTEM.format(index=self._format_index())
         text = _call_llm(
             self.client,
-            system=ROUTE_SYSTEM.format(index=self._format_index()),
+            system=system,
             messages=messages,
             max_tokens=256,
         )
         return self._parse_route_response(text)
 
-    def _call_disambiguate(self, video_ids: list[str]) -> str:
+    def _call_disambiguate(self, video_ids: list[str], user_summary: str = "") -> str:
+        system = self._build_memory_prefix(user_summary) + DISAMBIGUATE_SYSTEM.format(candidates=self._format_candidates(video_ids))
         text = _call_llm(
             self.client,
-            system=DISAMBIGUATE_SYSTEM.format(candidates=self._format_candidates(video_ids)),
+            system=system,
             messages=[{"role": "user", "content": "Generate the disambiguation question."}],
             max_tokens=256,
         )
         return text.strip()
 
-    def _call_respond(self, messages: list[dict], video_ids: list[str]) -> str:
-        return _call_llm(
+    def _call_respond(self, messages: list[dict], video_ids: list[str], user_summary: str = "") -> dict:
+        """Returns {"text": str, "proposed_action": str|None}."""
+        system = self._build_memory_prefix(user_summary) + RESPOND_SYSTEM.format(transcripts=self._format_transcripts(video_ids))
+        result = _call_llm(
             self.client,
-            system=RESPOND_SYSTEM.format(transcripts=self._format_transcripts(video_ids)),
+            system=system,
             messages=messages,
             max_tokens=1024,
+            tools=[PROPOSE_ACTION_TOOL],
         )
+        proposed_action = None
+        estimated_minutes = None
+        for tc in result.get("tool_calls", []):
+            if tc["name"] == "propose_action":
+                proposed_action = tc["input"].get("action")
+                estimated_minutes = tc["input"].get("estimated_minutes")
+        return {"text": result["text"], "proposed_action": proposed_action, "estimated_minutes": estimated_minutes}
 
     @staticmethod
     def _parse_route_response(text: str) -> tuple[Action, list[str]]:
@@ -303,25 +394,31 @@ class Coach:
 
     # ---------- Public API ----------
 
-    def handle_turn(self, history: list[dict], user_message: str) -> CoachResponse:
+    def handle_turn(self, history: list[dict], user_message: str, user_summary: str = "") -> CoachResponse:
         """
         Run one conversation turn.
 
         history: list of {"role": "user"|"assistant", "content": str}
         user_message: the new user input
+        user_summary: compressed memory of past sessions (optional)
 
         Returns a CoachResponse with the reply and updated history.
         """
         messages = list(history) + [{"role": "user", "content": user_message}]
 
-        action, payload = self._call_route(messages)
+        action, payload = self._call_route(messages, user_summary)
 
+        proposed_action = None
+        estimated_minutes = None
         if action == "NEED_MORE_INFO":
             reply = " ".join(payload)
         elif action == "DISAMBIGUATE":
-            reply = self._call_disambiguate(payload)
+            reply = self._call_disambiguate(payload, user_summary)
         else:  # MATCHED
-            reply = self._call_respond(messages, payload)
+            respond_result = self._call_respond(messages, payload, user_summary)
+            reply = respond_result["text"]
+            proposed_action = respond_result["proposed_action"]
+            estimated_minutes = respond_result["estimated_minutes"]
 
         updated_history = messages + [{"role": "assistant", "content": reply}]
-        return CoachResponse(reply=reply, history=updated_history, action=action)
+        return CoachResponse(reply=reply, history=updated_history, action=action, proposed_action=proposed_action, estimated_minutes=estimated_minutes)

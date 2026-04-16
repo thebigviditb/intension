@@ -1,0 +1,222 @@
+.settings-app {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    background: var(--bg);
+}
+
+.settings-topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0.65rem 1.25rem;
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+}
+
+.settings-topbar-left {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.settings-back {
+    width: 32px;
+    height: 32px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 6px;
+    color: var(--text-muted);
+    background: none;
+    border: none;
+    cursor: pointer;
+}
+
+.settings-back:hover {
+    background: var(--surface);
+    color: var(--text);
+}
+
+.settings-back svg {
+    width: 18px;
+    height: 18px;
+    stroke: currentColor;
+    fill: none;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.settings-topbar-brand {
+    font-weight: 700;
+    font-size: 0.95rem;
+}
+
+.settings-topbar-signout {
+    background: none;
+    border: none;
+    color: var(--text-faint);
+    font-size: 0.8rem;
+    cursor: pointer;
+    padding: 0.3rem 0.6rem;
+    border-radius: 4px;
+}
+
+.settings-topbar-signout:hover {
+    color: var(--text-muted);
+    background: var(--surface);
+}
+
+.settings-content {
+    flex: 1;
+    overflow-y: auto;
+    padding: 1.5rem;
+    max-width: 600px;
+    margin: 0 auto;
+    width: 100%;
+}
+
+.settings-section {
+    margin-bottom: 2.5rem;
+}
+
+.settings-section-label {
+    font-size: 0.72rem;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--text-faint);
+    margin-bottom: 0.75rem;
+    font-weight: 600;
+}
+
+.settings-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 0.75rem 0;
+    border-bottom: 1px solid var(--border);
+}
+
+.settings-row-label {
+    font-size: 0.9rem;
+    color: var(--text);
+}
+
+.settings-row-value {
+    font-size: 0.9rem;
+    color: var(--text-muted);
+}
+
+.settings-danger-card {
+    background: var(--surface);
+    border: 1px solid #2a1515;
+    border-radius: 10px;
+    padding: 1rem 1.15rem;
+}
+
+.settings-danger-info strong {
+    display: block;
+    font-size: 0.9rem;
+    margin-bottom: 0.35rem;
+}
+
+.settings-danger-info p {
+    font-size: 0.82rem;
+    color: var(--text-muted);
+    line-height: 1.5;
+    margin-bottom: 0.85rem;
+}
+
+.settings-btn {
+    padding: 0.5rem 1rem;
+    border-radius: 6px;
+    font-size: 0.82rem;
+    font-weight: 600;
+    cursor: pointer;
+    border: none;
+}
+
+.settings-btn.danger {
+    background: #4a1c1c;
+    color: #e87070;
+}
+
+.settings-btn.danger:hover:not(:disabled) {
+    background: #5a2222;
+}
+
+.settings-btn.danger:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.settings-btn.cancel {
+    background: var(--surface-hover);
+    color: var(--text-muted);
+    margin-left: 0.5rem;
+}
+
+.settings-btn.cancel:hover {
+    color: var(--text);
+}
+
+.settings-confirm-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+}
+
+.settings-confirm-text {
+    font-size: 0.85rem;
+    color: #e87070;
+    font-weight: 600;
+    margin-right: 0.25rem;
+}
+
+.settings-reset-done {
+    font-size: 0.85rem;
+    color: #a0e8a0;
+    font-weight: 600;
+}
+
+/* Modal */
+
+.modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.6);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 100;
+    padding: 1rem;
+}
+
+.modal-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 1.5rem;
+    max-width: 400px;
+    width: 100%;
+}
+
+.modal-card h3 {
+    font-size: 1.1rem;
+    font-weight: 600;
+    margin-bottom: 0.5rem;
+}
+
+.modal-card p {
+    font-size: 0.88rem;
+    color: var(--text-muted);
+    line-height: 1.5;
+    margin-bottom: 1.25rem;
+}
+
+.modal-actions {
+    display: flex;
+    gap: 0.5rem;
+}
