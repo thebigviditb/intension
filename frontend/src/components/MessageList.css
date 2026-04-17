@@ -56,6 +56,27 @@
     font-size: 0.88rem;
 }
 
+/* Images in messages */
+
+.msg-images {
+    display: flex;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+    margin-bottom: 0.35rem;
+}
+
+.msg-row.user .msg-images {
+    justify-content: flex-end;
+}
+
+.msg-image {
+    max-width: 280px;
+    max-height: 320px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    object-fit: contain;
+}
+
 /* Action card */
 
 .action-card {

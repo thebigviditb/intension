@@ -106,6 +106,9 @@ explain the dynamic, do not paraphrase into generic advice.
 "the teachings", etc. Speak as if this is YOUR knowledge and diagnosis. \
 Do not say things like "Todd says..." or "According to the material...".
 - Diagnose what was ACTUALLY happening, not what the user thinks happened.
+- When the user sends a screenshot of a text conversation, read it carefully. \
+Analyze the actual messages, tone, timing patterns, and subtext. Point out \
+what went wrong (or right) in their specific messages.
 - Speak directly. No hedging. If the user has the wrong frame, say so first.
 - Keep responses SHORT and dense. Say it once, don't repeat the same point in \
 different words. If you can make the diagnosis in 3 sentences, don't use 6. \
@@ -132,12 +135,25 @@ Action = Literal["NEED_MORE_INFO", "DISAMBIGUATE", "MATCHED"]
 
 
 @dataclass
+class LLMUsage:
+    input_tokens: int = 0
+    output_tokens: int = 0
+
+    def __add__(self, other):
+        return LLMUsage(
+            input_tokens=self.input_tokens + other.input_tokens,
+            output_tokens=self.output_tokens + other.output_tokens,
+        )
+
+
+@dataclass
 class CoachResponse:
     reply: str
     history: list[dict]
     action: Action  # which branch was taken, useful for logging/metrics
     proposed_action: str | None = None  # real-world action suggested via tool call
     estimated_minutes: int | None = None  # LLM-estimated time to complete
+    usage: LLMUsage | None = None  # total token usage across all LLM calls this turn
 
 
 def _create_client(api_key: str | None = None):
@@ -178,10 +194,12 @@ PROPOSE_ACTION_TOOL = {
 
 def _call_llm(client, system: str, messages: list[dict], max_tokens: int, tools: list | None = None) -> dict:
     """
-    Unified LLM call. Returns the full response content (list of content blocks).
-    When tools is None, returns just the text as a string for backward compat.
-    When tools is provided, returns {"text": str, "tool_calls": list[dict]}.
+    Unified LLM call. Always returns a dict:
+        {"text": str, "tool_calls": list[dict], "usage": LLMUsage}
+    When tools is None, tool_calls will be empty.
     """
+    usage = LLMUsage()
+
     if USE_BEDROCK:
         body = {
             "anthropic_version": "bedrock-2023-05-31",
@@ -199,6 +217,11 @@ def _call_llm(client, system: str, messages: list[dict], max_tokens: int, tools:
         )
         result = json.loads(response["body"].read())
         content = result.get("content", [])
+        u = result.get("usage", {})
+        usage = LLMUsage(
+            input_tokens=u.get("input_tokens", 0),
+            output_tokens=u.get("output_tokens", 0),
+        )
     else:
         kwargs = {
             "model": MODEL_ANTHROPIC,
@@ -213,13 +236,10 @@ def _call_llm(client, system: str, messages: list[dict], max_tokens: int, tools:
             {"type": b.type, **({"text": b.text} if b.type == "text" else {"name": b.name, "input": b.input})}
             for b in response.content
         ]
-
-    if not tools:
-        # Backward compat: return just the text
-        for block in content:
-            if block.get("type") == "text":
-                return block["text"]
-        return ""
+        usage = LLMUsage(
+            input_tokens=response.usage.input_tokens,
+            output_tokens=response.usage.output_tokens,
+        )
 
     # Extract text and tool calls
     text = ""
@@ -229,7 +249,7 @@ def _call_llm(client, system: str, messages: list[dict], max_tokens: int, tools:
             text += block.get("text", "")
         elif block.get("type") == "tool_use":
             tool_calls.append({"name": block["name"], "input": block["input"]})
-    return {"text": text, "tool_calls": tool_calls}
+    return {"text": text, "tool_calls": tool_calls, "usage": usage}
 
 
 class Coach:
@@ -341,28 +361,29 @@ This is a key coaching moment.
 
 """
 
-    def _call_route(self, messages: list[dict], user_summary: str = "") -> tuple[Action, list[str]]:
+    def _call_route(self, messages: list[dict], user_summary: str = "") -> tuple[Action, list[str], LLMUsage]:
         system = self._build_memory_prefix(user_summary) + ROUTE_SYSTEM.format(index=self._format_index())
-        text = _call_llm(
+        result = _call_llm(
             self.client,
             system=system,
             messages=messages,
             max_tokens=256,
         )
-        return self._parse_route_response(text)
+        action, payload = self._parse_route_response(result["text"])
+        return action, payload, result["usage"]
 
-    def _call_disambiguate(self, video_ids: list[str], user_summary: str = "") -> str:
+    def _call_disambiguate(self, video_ids: list[str], user_summary: str = "") -> tuple[str, LLMUsage]:
         system = self._build_memory_prefix(user_summary) + DISAMBIGUATE_SYSTEM.format(candidates=self._format_candidates(video_ids))
-        text = _call_llm(
+        result = _call_llm(
             self.client,
             system=system,
             messages=[{"role": "user", "content": "Generate the disambiguation question."}],
             max_tokens=256,
         )
-        return text.strip()
+        return result["text"].strip(), result["usage"]
 
     def _call_respond(self, messages: list[dict], video_ids: list[str], user_summary: str = "") -> dict:
-        """Returns {"text": str, "proposed_action": str|None}."""
+        """Returns {"text": str, "proposed_action": str|None, "estimated_minutes": int|None, "usage": LLMUsage}."""
         system = self._build_memory_prefix(user_summary) + RESPOND_SYSTEM.format(transcripts=self._format_transcripts(video_ids))
         result = _call_llm(
             self.client,
@@ -377,7 +398,7 @@ This is a key coaching moment.
             if tc["name"] == "propose_action":
                 proposed_action = tc["input"].get("action")
                 estimated_minutes = tc["input"].get("estimated_minutes")
-        return {"text": result["text"], "proposed_action": proposed_action, "estimated_minutes": estimated_minutes}
+        return {"text": result["text"], "proposed_action": proposed_action, "estimated_minutes": estimated_minutes, "usage": result["usage"]}
 
     @staticmethod
     def _parse_route_response(text: str) -> tuple[Action, list[str]]:
@@ -394,31 +415,59 @@ This is a key coaching moment.
 
     # ---------- Public API ----------
 
-    def handle_turn(self, history: list[dict], user_message: str, user_summary: str = "") -> CoachResponse:
+    @staticmethod
+    def _build_user_content(text: str, images: list[dict] | None = None) -> str | list:
+        """Build user message content. Returns str if text-only, list if images."""
+        if not images:
+            return text
+        content = []
+        for img in images:
+            content.append({
+                "type": "image",
+                "source": {
+                    "type": "base64",
+                    "media_type": img["media_type"],
+                    "data": img["data"],
+                }
+            })
+        if text:
+            content.append({"type": "text", "text": text})
+        return content
+
+    def handle_turn(self, history: list[dict], user_message: str, user_summary: str = "", images: list[dict] | None = None) -> CoachResponse:
         """
         Run one conversation turn.
 
-        history: list of {"role": "user"|"assistant", "content": str}
+        history: list of {"role": "user"|"assistant", "content": str or list}
         user_message: the new user input
         user_summary: compressed memory of past sessions (optional)
+        images: list of {"media_type": str, "data": str (base64)} (optional)
 
         Returns a CoachResponse with the reply and updated history.
         """
-        messages = list(history) + [{"role": "user", "content": user_message}]
+        user_content = self._build_user_content(user_message, images)
+        messages = list(history) + [{"role": "user", "content": user_content}]
 
-        action, payload = self._call_route(messages, user_summary)
+        action, payload, route_usage = self._call_route(messages, user_summary)
+        total_usage = route_usage
 
         proposed_action = None
         estimated_minutes = None
         if action == "NEED_MORE_INFO":
             reply = " ".join(payload)
         elif action == "DISAMBIGUATE":
-            reply = self._call_disambiguate(payload, user_summary)
+            reply, disamb_usage = self._call_disambiguate(payload, user_summary)
+            total_usage = total_usage + disamb_usage
         else:  # MATCHED
             respond_result = self._call_respond(messages, payload, user_summary)
             reply = respond_result["text"]
             proposed_action = respond_result["proposed_action"]
             estimated_minutes = respond_result["estimated_minutes"]
+            total_usage = total_usage + respond_result["usage"]
 
         updated_history = messages + [{"role": "assistant", "content": reply}]
-        return CoachResponse(reply=reply, history=updated_history, action=action, proposed_action=proposed_action, estimated_minutes=estimated_minutes)
+        return CoachResponse(
+            reply=reply, history=updated_history, action=action,
+            proposed_action=proposed_action, estimated_minutes=estimated_minutes,
+            usage=total_usage,
+        )

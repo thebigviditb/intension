@@ -97,18 +97,28 @@
     padding: 2rem;
 }
 
-.chat-empty h1 {
-    font-size: clamp(1.5rem, 3.5vw, 2rem);
-    font-weight: 600;
+.carousel-brand {
+    font-size: clamp(2rem, 5vw, 3rem);
+    font-weight: 700;
     letter-spacing: -0.02em;
-    margin-bottom: 0.6rem;
+    margin-bottom: 1.5rem;
     color: var(--text);
 }
 
-.chat-empty p {
+.carousel-question {
     color: var(--text-muted);
-    max-width: 460px;
-    font-size: 0.92rem;
+    font-size: clamp(1rem, 2.5vw, 1.2rem);
+    font-style: italic;
+    min-height: 2em;
+    transition: opacity 0.4s ease;
+}
+
+.carousel-question.fade-in {
+    opacity: 1;
+}
+
+.carousel-question.fade-out {
+    opacity: 0;
 }
 
 /* Input area */

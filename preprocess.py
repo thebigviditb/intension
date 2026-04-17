@@ -136,14 +136,23 @@ def preprocess():
     index = load_index()
     indexed_ids = get_indexed_ids(index)
 
-    # Filter to new URLs only
+    # Filter to new URLs or URLs with missing transcripts
     new_urls = []
+    retranscribe_urls = []
     for url in urls:
         vid = extract_video_id(url)
-        if vid and vid not in indexed_ids:
+        if not vid:
+            continue
+        if vid not in indexed_ids:
             new_urls.append((url, vid))
-        elif vid:
+        elif not os.path.exists(f"{TRANSCRIPT_DIR}/{vid}.txt"):
+            retranscribe_urls.append((url, vid))
+            print(f"Re-processing {vid} (transcript missing locally)")
+        else:
             print(f"Skipping {vid} (already indexed)")
+
+    # Combine both lists
+    new_urls = new_urls + retranscribe_urls
 
     if not new_urls:
         print("All videos already indexed. Nothing to do.")
@@ -168,16 +177,18 @@ def preprocess():
         print("  Step 2: Transcribing...")
         transcript = transcribe_audio(audio_path, video_id, whisper_model)
 
-        # Step 3: Index
-        print("  Step 3: Indexing...")
-        description = generate_description(title, transcript, claude_client)
-
-        index.append({
-            "video_id": video_id,
-            "title": title,
-            "description": description,
-            "transcript_file": f"{video_id}.txt",
-        })
+        # Step 3: Index (skip if already in index, e.g. retranscribe)
+        if video_id not in indexed_ids:
+            print("  Step 3: Indexing...")
+            description = generate_description(title, transcript, claude_client)
+            index.append({
+                "video_id": video_id,
+                "title": title,
+                "description": description,
+                "transcript_file": f"{video_id}.txt",
+            })
+        else:
+            print("  Step 3: Skipping index (already indexed)")
         save_index(index)
         print(f"  Done: {title}")
 

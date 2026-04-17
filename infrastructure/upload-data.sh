@@ -40,7 +40,7 @@ aws s3 cp "$PROJECT_DIR/data/index.json" "s3://$BUCKET/index.json"
 
 # Upload transcripts
 log "Syncing transcripts..."
-aws s3 sync "$PROJECT_DIR/data/transcripts/" "s3://$BUCKET/transcripts/" --delete
+aws s3 sync "$PROJECT_DIR/data/transcripts/" "s3://$BUCKET/transcripts/"
 
 # Count files
 TRANSCRIPT_COUNT=$(aws s3 ls "s3://$BUCKET/transcripts/" | wc -l | xargs)

@@ -11,13 +11,20 @@ export function ChatProvider({ children }) {
     const [busy, setBusy] = useState(false);
     const lastActivityRef = useRef(Date.now());
 
-    const send = useCallback(async (text) => {
-        text = text.trim();
-        if (!text || busy) return;
+    const send = useCallback(async (text, images = null) => {
+        text = (text || '').trim();
+        if (!text && (!images || images.length === 0)) return;
+        if (busy) return;
 
         lastActivityRef.current = Date.now();
 
+        // Build previews for display
         const userMsg = { role: "user", content: text };
+        if (images && images.length > 0) {
+            userMsg.images = images.map(img => ({
+                preview: `data:${img.media_type};base64,${img.data}`,
+            }));
+        }
         setMessages(prev => [...prev, userMsg]);
         setBusy(true);
 
@@ -28,10 +35,15 @@ export function ChatProvider({ children }) {
                 headers["Authorization"] = `Bearer ${token}`;
             }
 
+            const payload = { message: text };
+            if (images && images.length > 0) {
+                payload.images = images;
+            }
+
             const res = await fetch(API_URL, {
                 method: "POST",
                 headers,
-                body: JSON.stringify({ message: text }),
+                body: JSON.stringify(payload),
             });
 
             if (res.status === 429) {

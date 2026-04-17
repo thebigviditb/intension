@@ -16,9 +16,18 @@ export default function MessageList({ messages, busy, onAcceptAction }) {
                         {msg.role === 'assistant' && (
                             <div className="msg-role">Intension</div>
                         )}
-                        <div className={`msg ${msg.role === 'error' ? 'error' : ''}`}>
-                            {msg.content}
-                        </div>
+                        {msg.images && msg.images.length > 0 && (
+                            <div className="msg-images">
+                                {msg.images.map((img, j) => (
+                                    <img key={j} src={img.preview} alt="" className="msg-image" />
+                                ))}
+                            </div>
+                        )}
+                        {msg.content && (
+                            <div className={`msg ${msg.role === 'error' ? 'error' : ''}`}>
+                                {msg.content}
+                            </div>
+                        )}
                     </div>
                     {msg.proposedAction && (
                         <ActionCard

@@ -46,10 +46,16 @@ MAX_MESSAGE_LEN = int(os.environ.get("MAX_MESSAGE_LEN", "2000"))
 MAX_HISTORY_LEN = int(os.environ.get("MAX_HISTORY_LEN", "40"))
 RATE_LIMIT_TABLE = os.environ.get("RATE_LIMIT_TABLE")
 CONVERSATION_TABLE = os.environ.get("CONVERSATION_TABLE")
+MEMORY_TABLE = os.environ.get("MEMORY_TABLE")
 COGNITO_USER_POOL_ID = os.environ.get("COGNITO_USER_POOL_ID")
 COGNITO_CLIENT_ID = os.environ.get("COGNITO_CLIENT_ID")
 ACTIONS_TABLE = os.environ.get("ACTIONS_TABLE")
+USAGE_TABLE = os.environ.get("USAGE_TABLE")
 AWS_REGION = os.environ.get("AWS_REGION", "us-west-2")
+
+# Bedrock pricing per 1M tokens (Sonnet 4)
+PRICE_PER_M_INPUT = 3.0
+PRICE_PER_M_OUTPUT = 15.0
 
 # ---------- Lazy singletons ----------
 
@@ -57,7 +63,6 @@ _coach: Coach | None = None
 _ddb_rate = None
 _ddb_conv = None
 _ddb_actions = None
-_jwks = None
 
 
 def get_coach() -> Coach:
@@ -93,58 +98,107 @@ def get_actions_table():
     return _ddb_actions
 
 
+_ddb_usage = None
+
+
+def get_usage_table():
+    global _ddb_usage
+    if _ddb_usage is None and USAGE_TABLE:
+        _ddb_usage = _get_ddb_resource().Table(USAGE_TABLE)
+    return _ddb_usage
+
+
+def _record_usage(user_id: str, input_tokens: int, output_tokens: int):
+    """Record token usage for a user. Atomic increment on today's row."""
+    table = get_usage_table()
+    if not table:
+        return
+    try:
+        from datetime import datetime, timezone
+        today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        cost_input = (input_tokens / 1_000_000) * PRICE_PER_M_INPUT
+        cost_output = (output_tokens / 1_000_000) * PRICE_PER_M_OUTPUT
+        cost = round(cost_input + cost_output, 6)
+        ttl = int(time.time()) + 365 * 86400  # keep for 1 year
+
+        table.update_item(
+            Key={"user_id": user_id, "date": today},
+            UpdateExpression=(
+                "ADD input_tokens :it, output_tokens :ot, "
+                "estimated_cost_usd :cost, num_calls :one "
+                "SET expires_at = if_not_exists(expires_at, :ttl)"
+            ),
+            ExpressionAttributeValues={
+                ":it": input_tokens,
+                ":ot": output_tokens,
+                ":cost": round(cost * 1000000) / 1000000,  # DynamoDB decimal precision
+                ":one": 1,
+                ":ttl": ttl,
+            },
+        )
+    except Exception as e:
+        print(f"Failed to record usage: {e}")
+
+
 # ---------- JWT verification ----------
 
-def _get_jwks():
-    """Fetch and cache Cognito JWKS for token verification."""
-    global _jwks
-    if _jwks is not None:
-        return _jwks
+_jwk_client = None
+
+
+def _get_jwk_client():
+    """Get a cached PyJWT JWK client for Cognito's JWKS endpoint."""
+    global _jwk_client
+    if _jwk_client is not None:
+        return _jwk_client
     if not COGNITO_USER_POOL_ID:
         return None
-    import urllib.request
+    import jwt
     url = f"https://cognito-idp.{AWS_REGION}.amazonaws.com/{COGNITO_USER_POOL_ID}/.well-known/jwks.json"
-    with urllib.request.urlopen(url) as resp:
-        _jwks = json.loads(resp.read())
-    return _jwks
+    _jwk_client = jwt.PyJWKClient(url, cache_keys=True)
+    return _jwk_client
 
 
 def _verify_token(token: str) -> dict | None:
     """
-    Verify a Cognito ID token. Returns the decoded claims or None if invalid.
-    Uses basic JWT verification (header + signature + claims).
+    Verify a Cognito ID token with full RSA signature verification.
+    Returns the decoded claims or None if invalid.
     """
     try:
-        import base64
+        import jwt
 
-        # Decode without verification first to get header
-        parts = token.split(".")
-        if len(parts) != 3:
+        jwk_client = _get_jwk_client()
+        if not jwk_client:
+            print("JWT verification skipped: no Cognito config")
             return None
 
-        # Decode header
-        header = json.loads(base64.urlsafe_b64decode(parts[0] + "=="))
-        alg = header.get("alg")
+        # Get the signing key from the JWT header's kid
+        signing_key = jwk_client.get_signing_key_from_jwt(token)
 
-        if alg != "RS256":
-            return None
+        # Decode and verify signature, expiration, issuer, audience
+        payload = jwt.decode(
+            token,
+            signing_key.key,
+            algorithms=["RS256"],
+            issuer=f"https://cognito-idp.{AWS_REGION}.amazonaws.com/{COGNITO_USER_POOL_ID}",
+            audience=COGNITO_CLIENT_ID if COGNITO_CLIENT_ID else None,
+            options={
+                "require": ["exp", "iss", "sub", "token_use"],
+            },
+        )
 
-        # Decode payload
-        payload = json.loads(base64.urlsafe_b64decode(parts[1] + "=="))
-
-        # Basic claims validation (skip full RSA signature verification for now;
-        # API Gateway + Cognito handle the trust boundary)
-        now = int(time.time())
-        if payload.get("exp", 0) < now:
-            return None
-        if payload.get("iss") != f"https://cognito-idp.{AWS_REGION}.amazonaws.com/{COGNITO_USER_POOL_ID}":
-            return None
+        # Verify this is an ID token (not access token)
         if payload.get("token_use") != "id":
-            return None
-        if COGNITO_CLIENT_ID and payload.get("aud") != COGNITO_CLIENT_ID:
+            print("Token rejected: not an id token")
             return None
 
         return payload
+
+    except jwt.ExpiredSignatureError:
+        print("Token rejected: expired")
+        return None
+    except jwt.InvalidTokenError as e:
+        print(f"Token rejected: {e}")
+        return None
     except Exception as e:
         print(f"Token verification failed: {e}")
         return None
@@ -177,6 +231,9 @@ def _cors_headers() -> dict[str, str]:
         "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS",
         "Access-Control-Allow-Headers": "Content-Type, Authorization",
         "Content-Type": "application/json",
+        "X-Frame-Options": "DENY",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "strict-origin-when-cross-origin",
     }
 
 
@@ -345,14 +402,35 @@ def _parse_chat_body(event: dict) -> tuple[dict | None, str | None]:
     if not isinstance(data, dict):
         return None, "Request body must be a JSON object."
 
-    message = data.get("message")
+    message = data.get("message", "").strip()
+    images = data.get("images", [])
 
-    if not isinstance(message, str) or not message.strip():
-        return None, "Message is required."
-    if len(message) > MAX_MESSAGE_LEN:
+    if not message and not images:
+        return None, "Message or image is required."
+    if message and len(message) > MAX_MESSAGE_LEN:
         return None, f"Message too long (max {MAX_MESSAGE_LEN} characters)."
 
-    return {"message": message.strip()}, None
+    # Validate images
+    ALLOWED_TYPES = {"image/png", "image/jpeg", "image/gif", "image/webp"}
+    MAX_IMAGES = 5
+    MAX_IMAGE_SIZE = 5 * 1024 * 1024  # 5MB base64
+
+    if len(images) > MAX_IMAGES:
+        return None, f"Too many images (max {MAX_IMAGES})."
+
+    clean_images = []
+    for img in images:
+        if not isinstance(img, dict):
+            return None, "Invalid image format."
+        media_type = img.get("media_type", "")
+        img_data = img.get("data", "")
+        if media_type not in ALLOWED_TYPES:
+            return None, f"Unsupported image type: {media_type}"
+        if len(img_data) > MAX_IMAGE_SIZE:
+            return None, "Image too large (max 5MB)."
+        clean_images.append({"media_type": media_type, "data": img_data})
+
+    return {"message": message, "images": clean_images}, None
 
 
 def _client_ip(event: dict) -> str:
@@ -408,10 +486,11 @@ def _handle_chat(event: dict) -> dict:
         history_for_coach = mem["current_session"]
 
         # Run coach with memory-aware context
-        result = coach.handle_turn(history_for_coach, body["message"], user_summary=mem["summary"])
+        images = body.get("images") or None
+        result = coach.handle_turn(history_for_coach, body["message"], user_summary=mem["summary"], images=images)
 
-        # Append to current session
-        mem["current_session"].append({"role": "user", "content": body["message"]})
+        # Append to current session (text only for memory, images are too large to store)
+        mem["current_session"].append({"role": "user", "content": body["message"] or "[sent an image]"})
         mem["current_session"].append({"role": "assistant", "content": result.reply})
 
         # Check if we should compress mid-session
@@ -431,6 +510,10 @@ def _handle_chat(event: dict) -> dict:
     except Exception as e:
         print(f"Coach error: {e}")
         return _response(500, {"error": "Something went wrong processing your message."})
+
+    # Record token usage
+    if result.usage:
+        _record_usage(user_id, result.usage.input_tokens, result.usage.output_tokens)
 
     response_body = {
         "reply": result.reply,
@@ -489,8 +572,15 @@ def _handle_create_action(event: dict) -> dict:
         return _response(400, {"error": "Invalid JSON body."})
     text = data.get("text", "").strip()
     estimated_minutes = data.get("estimated_minutes")
-    if not text:
-        return _response(400, {"error": "Action text required."})
+    if not text or len(text) > 500:
+        return _response(400, {"error": "Action text required (max 500 characters)."})
+    if estimated_minutes is not None:
+        try:
+            estimated_minutes = int(estimated_minutes)
+            if estimated_minutes < 1 or estimated_minutes > 10000:
+                estimated_minutes = None
+        except (ValueError, TypeError):
+            estimated_minutes = None
     import uuid
     table = get_actions_table()
     if not table:
@@ -577,10 +667,13 @@ def _handle_update_action(event: dict) -> dict:
             resp = table.get_item(Key={"user_id": user["user_id"], "action_id": action_id})
             action_text = resp.get("Item", {}).get("text", "")
             if action_text:
+                # Sanitize action text: strip control chars, limit length
+                safe_text = action_text[:200].replace('\n', ' ').replace('\r', ' ')
                 mem = memory.load_memory(user["user_id"])
+                # Use assistant role so user text is never marked as system
                 mem["current_session"].append({
-                    "role": "user",
-                    "content": f'[SYSTEM: The user completed their action: "{action_text}"]'
+                    "role": "assistant",
+                    "content": f"(You previously gave the user this action to complete, and they just marked it done: {safe_text})"
                 })
                 memory.save_memory(user["user_id"], mem["summary"], mem["current_session"])
         except Exception as e:
@@ -603,6 +696,59 @@ def _handle_delete_action(event: dict) -> dict:
         print(f"Failed to delete action: {e}")
         return _response(500, {"error": "Failed to delete action."})
     return _response(200, {"deleted": True})
+
+
+# ---------- Usage ----------
+
+def _handle_usage(event: dict) -> dict:
+    user = _extract_user(event)
+    if not user:
+        return _response(401, {"error": "Sign in required."})
+    table = get_usage_table()
+    if not table:
+        return _response(200, {"usage": [], "totals": {}})
+    try:
+        resp = table.query(
+            KeyConditionExpression="user_id = :uid",
+            ExpressionAttributeValues={":uid": user["user_id"]},
+            ScanIndexForward=False,
+        )
+        items = resp.get("Items", [])
+
+        total_input = 0
+        total_output = 0
+        total_cost = 0.0
+        total_calls = 0
+        days = []
+        for item in items[:90]:  # last 90 days max
+            it = int(item.get("input_tokens", 0))
+            ot = int(item.get("output_tokens", 0))
+            cost = float(item.get("estimated_cost_usd", 0))
+            calls = int(item.get("num_calls", 0))
+            total_input += it
+            total_output += ot
+            total_cost += cost
+            total_calls += calls
+            days.append({
+                "date": item["date"],
+                "input_tokens": it,
+                "output_tokens": ot,
+                "estimated_cost_usd": round(cost, 6),
+                "num_calls": calls,
+            })
+
+        return _response(200, {
+            "usage": days,
+            "totals": {
+                "input_tokens": total_input,
+                "output_tokens": total_output,
+                "estimated_cost_usd": round(total_cost, 4),
+                "num_calls": total_calls,
+            },
+        })
+    except Exception as e:
+        print(f"Failed to get usage: {e}")
+        return _response(500, {"error": "Failed to load usage."})
 
 
 # ---------- Account reset ----------
@@ -659,6 +805,22 @@ def _handle_account_reset(event: dict) -> dict:
     except Exception as e:
         print(f"Failed to delete rate limit: {e}")
 
+    # Delete usage data
+    try:
+        usage_table = get_usage_table()
+        if usage_table:
+            resp = usage_table.query(
+                KeyConditionExpression="user_id = :uid",
+                ExpressionAttributeValues={":uid": user_id},
+                ProjectionExpression="user_id, #d",
+                ExpressionAttributeNames={"#d": "date"},
+            )
+            with usage_table.batch_writer() as batch:
+                for item in resp.get("Items", []):
+                    batch.delete_item(Key={"user_id": item["user_id"], "date": item["date"]})
+    except Exception as e:
+        print(f"Failed to delete usage: {e}")
+
     return _response(200, {"reset": True})
 
 
@@ -685,6 +847,8 @@ def handler(event: dict, context: Any) -> dict:
         return _handle_update_action(event)
     elif "/api/actions/" in path and method == "DELETE":
         return _handle_delete_action(event)
+    elif path.endswith("/api/usage") and method == "GET":
+        return _handle_usage(event)
     elif path.endswith("/api/account/reset") and method == "POST":
         return _handle_account_reset(event)
     else:

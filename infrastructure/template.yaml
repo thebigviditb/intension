@@ -106,6 +106,26 @@ Resources:
         AttributeName: expires_at
         Enabled: true
 
+  # --- DynamoDB for usage tracking ---
+  UsageTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: intension-usage
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: user_id
+          AttributeType: S
+        - AttributeName: date
+          AttributeType: S
+      KeySchema:
+        - AttributeName: user_id
+          KeyType: HASH
+        - AttributeName: date
+          KeyType: RANGE
+      TimeToLiveSpecification:
+        AttributeName: expires_at
+        Enabled: true
+
   # --- DynamoDB for actions ---
   ActionsTable:
     Type: AWS::DynamoDB::Table
@@ -167,6 +187,7 @@ Resources:
           CONVERSATION_TABLE: !Ref ConversationTable
           MEMORY_TABLE: !Ref MemoryTable
           ACTIONS_TABLE: !Ref ActionsTable
+          USAGE_TABLE: !Ref UsageTable
           COGNITO_USER_POOL_ID: !Ref UserPool
           COGNITO_CLIENT_ID: !Ref UserPoolClient
       Policies:
@@ -178,6 +199,8 @@ Resources:
             TableName: !Ref MemoryTable
         - DynamoDBCrudPolicy:
             TableName: !Ref ActionsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref UsageTable
         - S3ReadPolicy:
             BucketName: !Ref DataBucket
         - Statement:
@@ -236,6 +259,12 @@ Resources:
           Properties:
             Path: /api/actions/{id}
             Method: DELETE
+            ApiId: !Ref CoachApi
+        UsageApi:
+          Type: HttpApi
+          Properties:
+            Path: /api/usage
+            Method: GET
             ApiId: !Ref CoachApi
         AccountResetApi:
           Type: HttpApi
