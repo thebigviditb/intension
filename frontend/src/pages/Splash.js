@@ -5,7 +5,7 @@ import './Splash.css';
 const CAROUSEL_QUESTIONS = [
     "What makes a good date?",
     "Why do I get ghosted after the second date?",
-    "Do you need looks for dating?",
+    "Do looks matter?",
     "Should I text her?",
     "How to get out of the friend zone",
 ];
