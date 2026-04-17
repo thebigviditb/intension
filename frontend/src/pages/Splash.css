@@ -20,16 +20,23 @@
     font-weight: 800;
     letter-spacing: -0.03em;
     line-height: 0.95;
-    margin-bottom: 1.5rem;
     color: var(--text);
 }
 
+.splash-subtitle-area {
+    position: relative;
+    height: 5rem;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+}
+
 .splash-question {
+    position: absolute;
     color: var(--text-muted);
     font-size: clamp(1.3rem, 3.5vw, 2rem);
     font-style: italic;
-    min-height: 2em;
-    margin-bottom: 3rem;
     transition: opacity 0.4s ease;
 }
 

@@ -37,9 +37,11 @@ export default function SplashPage() {
         <div className="splash">
             <div className="splash-content">
                 <h1 className="splash-title">InTension</h1>
-                <p className={`splash-question ${fading ? 'fade-out' : 'fade-in'}`}>
-                    {CAROUSEL_QUESTIONS[index]}
-                </p>
+                <div className="splash-subtitle-area">
+                    <p className={`splash-question ${fading ? 'fade-out' : 'fade-in'}`}>
+                        {CAROUSEL_QUESTIONS[index]}
+                    </p>
+                </div>
                 <div className="splash-ctas">
                     <button className="splash-btn primary" onClick={() => navigate('/auth')}>
                         Get started
