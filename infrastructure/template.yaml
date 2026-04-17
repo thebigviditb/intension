@@ -154,6 +154,25 @@ Resources:
         IgnorePublicAcls: true
         RestrictPublicBuckets: true
 
+  # --- Pinpoint analytics ---
+  PinpointApp:
+    Type: AWS::Pinpoint::App
+    Properties:
+      Name: intension-analytics
+
+  # --- DynamoDB for visitor tracking (first-seen timestamps) ---
+  VisitorTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: intension-visitors
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: visitor_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: visitor_id
+          KeyType: HASH
+
   # --- DynamoDB for user memory ---
   MemoryTable:
     Type: AWS::DynamoDB::Table
@@ -188,6 +207,8 @@ Resources:
           MEMORY_TABLE: !Ref MemoryTable
           ACTIONS_TABLE: !Ref ActionsTable
           USAGE_TABLE: !Ref UsageTable
+          PINPOINT_APP_ID: !Ref PinpointApp
+          VISITOR_TABLE: !Ref VisitorTable
           COGNITO_USER_POOL_ID: !Ref UserPool
           COGNITO_CLIENT_ID: !Ref UserPoolClient
       Policies:
@@ -201,6 +222,14 @@ Resources:
             TableName: !Ref ActionsTable
         - DynamoDBCrudPolicy:
             TableName: !Ref UsageTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref VisitorTable
+        - Statement:
+            - Effect: Allow
+              Action:
+                - mobiletargeting:PutEvents
+                - mobiletargeting:UpdateEndpoint
+              Resource: !Sub "arn:aws:mobiletargeting:${AWS::Region}:${AWS::AccountId}:apps/${PinpointApp}/*"
         - S3ReadPolicy:
             BucketName: !Ref DataBucket
         - Statement:
@@ -266,6 +295,12 @@ Resources:
             Path: /api/usage
             Method: GET
             ApiId: !Ref CoachApi
+        PingApi:
+          Type: HttpApi
+          Properties:
+            Path: /api/ping
+            Method: POST
+            ApiId: !Ref CoachApi
         AccountResetApi:
           Type: HttpApi
           Properties:
@@ -291,6 +326,67 @@ Resources:
           - Content-Type
           - Authorization
         MaxAge: 600
+
+  # --- CloudWatch Dashboard ---
+  HealthDashboard:
+    Type: AWS::CloudWatch::Dashboard
+    Properties:
+      DashboardName: intension-health
+      DashboardBody: !Sub |
+        {
+          "widgets": [
+            {
+              "type": "metric",
+              "x": 0, "y": 0, "width": 12, "height": 6,
+              "properties": {
+                "title": "Lambda Invocations",
+                "metrics": [
+                  ["AWS/Lambda", "Invocations", "FunctionName", "intension-coach", {"stat": "Sum"}]
+                ],
+                "period": 300,
+                "region": "${AWS::Region}"
+              }
+            },
+            {
+              "type": "metric",
+              "x": 12, "y": 0, "width": 12, "height": 6,
+              "properties": {
+                "title": "Lambda Error Rate",
+                "metrics": [
+                  ["AWS/Lambda", "Errors", "FunctionName", "intension-coach", {"stat": "Sum"}],
+                  ["AWS/Lambda", "Invocations", "FunctionName", "intension-coach", {"stat": "Sum"}]
+                ],
+                "period": 300,
+                "region": "${AWS::Region}"
+              }
+            },
+            {
+              "type": "metric",
+              "x": 0, "y": 6, "width": 12, "height": 6,
+              "properties": {
+                "title": "Lambda P90 Latency (ms)",
+                "metrics": [
+                  ["AWS/Lambda", "Duration", "FunctionName", "intension-coach", {"stat": "p90"}]
+                ],
+                "period": 300,
+                "region": "${AWS::Region}"
+              }
+            },
+            {
+              "type": "metric",
+              "x": 12, "y": 6, "width": 12, "height": 6,
+              "properties": {
+                "title": "API Gateway 4xx / 5xx",
+                "metrics": [
+                  ["AWS/ApiGateway", "4xx", "ApiId", "${CoachApi}", {"stat": "Sum"}],
+                  ["AWS/ApiGateway", "5xx", "ApiId", "${CoachApi}", {"stat": "Sum"}]
+                ],
+                "period": 300,
+                "region": "${AWS::Region}"
+              }
+            }
+          ]
+        }
 
 Outputs:
   ApiUrl:

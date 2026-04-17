@@ -34,6 +34,7 @@ from typing import Any
 
 from backend.coach import Coach, _call_llm
 from backend import memory
+from backend import analytics
 
 # ---------- Config ----------
 
@@ -515,6 +516,10 @@ def _handle_chat(event: dict) -> dict:
     if result.usage:
         _record_usage(user_id, result.usage.input_tokens, result.usage.output_tokens)
 
+    # Track message_sent event
+    session_msg_count = len(mem["current_session"]) // 2  # pairs of user+assistant
+    analytics.track_message_sent(user_id, session_msg_count)
+
     response_body = {
         "reply": result.reply,
         "action": result.action,
@@ -751,6 +756,29 @@ def _handle_usage(event: dict) -> dict:
         return _response(500, {"error": "Failed to load usage."})
 
 
+# ---------- Ping (anonymous session tracking) ----------
+
+def _handle_ping(event: dict) -> dict:
+    """Lightweight endpoint for session tracking. No auth required."""
+    try:
+        raw = event.get("body") or "{}"
+        if event.get("isBase64Encoded"):
+            import base64
+            raw = base64.b64decode(raw).decode("utf-8")
+        data = json.loads(raw)
+    except (json.JSONDecodeError, ValueError):
+        data = {}
+
+    visitor_id = data.get("visitor_id")
+    source = data.get("source", "")
+    referrer = data.get("referrer", "")
+
+    visitor_id = analytics.get_or_create_visitor_id(visitor_id)
+    result = analytics.track_session(visitor_id, source=source, referrer=referrer)
+
+    return _response(200, {"visitor_id": result["visitor_id"]})
+
+
 # ---------- Account reset ----------
 
 def _handle_account_reset(event: dict) -> dict:
@@ -847,6 +875,8 @@ def handler(event: dict, context: Any) -> dict:
         return _handle_update_action(event)
     elif "/api/actions/" in path and method == "DELETE":
         return _handle_delete_action(event)
+    elif path.endswith("/api/ping") and method == "POST":
+        return _handle_ping(event)
     elif path.endswith("/api/usage") and method == "GET":
         return _handle_usage(event)
     elif path.endswith("/api/account/reset") and method == "POST":

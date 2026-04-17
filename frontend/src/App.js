@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider } from './hooks/useAuth';
 import { ChatProvider } from './hooks/useChatContext';
@@ -10,8 +11,44 @@ import SettingsPage from './pages/Settings';
 import './styles/variables.css';
 import './App.css';
 
+const API_BASE = (process.env.REACT_APP_API_URL || "https://5xg0tfvwd2.execute-api.us-west-2.amazonaws.com/prod/api/chat").replace('/api/chat', '');
+
+function getVisitorId() {
+    let id = localStorage.getItem("intension_visitor_id");
+    if (!id) {
+        id = crypto.randomUUID?.() || (Date.now() + "-" + Math.random().toString(36).slice(2));
+        localStorage.setItem("intension_visitor_id", id);
+    }
+    return id;
+}
+
+function pingSession() {
+    const visitorId = getVisitorId();
+    const params = new URLSearchParams(window.location.search);
+    const source = params.get("utm_source") || params.get("utm_campaign") || "";
+    const referrer = document.referrer || "";
+
+    fetch(`${API_BASE}/api/ping`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+            visitor_id: visitorId,
+            source,
+            referrer,
+        }),
+    }).then(res => res.json()).then(data => {
+        if (data.visitor_id) {
+            localStorage.setItem("intension_visitor_id", data.visitor_id);
+        }
+    }).catch(() => {});
+}
+
 function AppRoutes() {
     const auth = useAuth();
+
+    useEffect(() => {
+        pingSession();
+    }, []);
 
     if (auth?.loading) {
         return <div className="app-loading" />;
