@@ -3,18 +3,18 @@ import { useNavigate } from 'react-router-dom';
 import './Splash.css';
 
 const CAROUSEL_QUESTIONS = [
-    "What makes a good date?",
-    "Why do I get ghosted after the second date?",
-    "Do looks matter?",
-    "Should I text her?",
-    "How to get out of the friend zone",
     "What makes someone magnetic?",
-    "Why does playing hard to get work?",
+    "Should I text her?",
     "Why do I always attract the same type?",
+    "Do looks matter?",
     "Why does it feel different when you stop trying?",
-    "Why do some guys just 'get it'?",
+    "How to get out of the friend zone",
     "What does she actually notice first?",
+    "Why do I get ghosted after the second date?",
+    "Why do some guys just 'get it'?",
+    "What makes a good date?",
     "What am I doing wrong without realizing it?",
+    "Why does playing hard to get work?",
 ];
 
 export default function SplashPage() {
