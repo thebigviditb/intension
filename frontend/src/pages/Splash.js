@@ -8,6 +8,13 @@ const CAROUSEL_QUESTIONS = [
     "Do looks matter?",
     "Should I text her?",
     "How to get out of the friend zone",
+    "What makes someone magnetic?",
+    "Why does playing hard to get work?",
+    "Why do I always attract the same type?",
+    "Why does it feel different when you stop trying?",
+    "Why do some guys just 'get it'?",
+    "What does she actually notice first?",
+    "What am I doing wrong without realizing it?",
 ];
 
 export default function SplashPage() {
