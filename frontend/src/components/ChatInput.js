@@ -3,17 +3,56 @@ import './ChatInput.css';
 
 const ALLOWED_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
 const MAX_IMAGES = 5;
+const MAX_DIMENSION = 1568;
+const JPEG_QUALITY = 0.85;
+const MAX_GIF_BYTES = 3 * 1024 * 1024;
 
-function fileToBase64(file) {
+function readAsDataURL(file) {
     return new Promise((resolve, reject) => {
         const reader = new FileReader();
-        reader.onload = () => {
-            const base64 = reader.result.split(',')[1];
-            resolve({ data: base64, media_type: file.type, name: file.name, preview: reader.result });
-        };
+        reader.onload = () => resolve(reader.result);
         reader.onerror = reject;
         reader.readAsDataURL(file);
     });
+}
+
+function loadImage(dataUrl) {
+    return new Promise((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => resolve(img);
+        img.onerror = reject;
+        img.src = dataUrl;
+    });
+}
+
+async function processFile(file) {
+    const rawUrl = await readAsDataURL(file);
+    // Preserve GIFs (canvas loses animation); reject if too big.
+    if (file.type === 'image/gif') {
+        if (file.size > MAX_GIF_BYTES) return null;
+        return {
+            data: rawUrl.split(',')[1],
+            media_type: 'image/gif',
+            name: file.name,
+            preview: rawUrl,
+        };
+    }
+    const img = await loadImage(rawUrl);
+    const scale = Math.min(1, MAX_DIMENSION / Math.max(img.width, img.height));
+    const w = Math.max(1, Math.round(img.width * scale));
+    const h = Math.max(1, Math.round(img.height * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(img, 0, 0, w, h);
+    const dataUrl = canvas.toDataURL('image/jpeg', JPEG_QUALITY);
+    return {
+        data: dataUrl.split(',')[1],
+        media_type: 'image/jpeg',
+        name: file.name,
+        preview: dataUrl,
+    };
 }
 
 export default function ChatInput({ onSend, disabled, placeholder = "Start typing..." }) {
@@ -29,7 +68,9 @@ export default function ChatInput({ onSend, disabled, placeholder = "Start typin
         if (valid.length === 0) return;
         const toAdd = valid.slice(0, Math.max(0, MAX_IMAGES - images.length));
         if (toAdd.length === 0) return;
-        const converted = await Promise.all(toAdd.map(fileToBase64));
+        const results = await Promise.all(toAdd.map(f => processFile(f).catch(() => null)));
+        const converted = results.filter(Boolean);
+        if (converted.length === 0) return;
         setImages(prev => [...prev, ...converted].slice(0, MAX_IMAGES));
     }, [images.length]);
 
