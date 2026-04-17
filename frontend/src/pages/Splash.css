@@ -8,9 +8,11 @@
 }
 
 .splash-content {
-    max-width: 480px;
     width: 100%;
     text-align: center;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
 }
 
 .splash-title {
