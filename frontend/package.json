@@ -21,7 +21,7 @@
     "build": "react-scripts build",
     "test": "react-scripts test",
     "eject": "react-scripts eject",
-    "deploy": "REACT_APP_API_URL=https://5xg0tfvwd2.execute-api.us-west-2.amazonaws.com/prod/api/chat gh-pages -d build --repo https://github.com/thebigviditb/intension-site.git --branch main"
+    "deploy": "REACT_APP_API_URL=https://5xg0tfvwd2.execute-api.us-west-2.amazonaws.com/prod/api/chat gh-pages -d build --repo https://github.com/thebigviditb/intension-site.git --branch main -f"
   },
   "eslintConfig": {
     "extends": [

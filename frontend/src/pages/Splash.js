@@ -1,18 +1,38 @@
+import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import './Splash.css';
 
+const CAROUSEL_QUESTIONS = [
+    "What makes a good date?",
+    "Why do I get ghosted after the second date?",
+    "Do you need looks for dating?",
+    "Should I text her?",
+    "How to get out of the friend zone",
+];
+
 export default function SplashPage() {
     const navigate = useNavigate();
+    const [index, setIndex] = useState(0);
+    const [fading, setFading] = useState(false);
+
+    useEffect(() => {
+        const interval = setInterval(() => {
+            setFading(true);
+            setTimeout(() => {
+                setIndex(prev => (prev + 1) % CAROUSEL_QUESTIONS.length);
+                setFading(false);
+            }, 400);
+        }, 3000);
+        return () => clearInterval(interval);
+    }, []);
 
     return (
         <div className="splash">
             <div className="splash-content">
-                <div className="splash-brand">
-                    <span className="splash-dot" />
-                    Intension
-                </div>
-                <h1>So what happened?</h1>
-                <p>Tell me about it. The more honest, the better I can help.</p>
+                <h1 className="splash-title">InTension</h1>
+                <p className={`splash-question ${fading ? 'fade-out' : 'fade-in'}`}>
+                    {CAROUSEL_QUESTIONS[index]}
+                </p>
                 <div className="splash-ctas">
                     <button className="splash-btn primary" onClick={() => navigate('/auth')}>
                         Get started
@@ -20,29 +40,6 @@ export default function SplashPage() {
                     <button className="splash-btn secondary" onClick={() => navigate('/auth?mode=signin')}>
                         Sign in
                     </button>
-                </div>
-                <div className="splash-features">
-                    <div className="splash-feature">
-                        <div className="splash-feature-num">1</div>
-                        <div>
-                            <strong>Describe your situation</strong>
-                            <span>What happened, how it felt. No judgment.</span>
-                        </div>
-                    </div>
-                    <div className="splash-feature">
-                        <div className="splash-feature-num">2</div>
-                        <div>
-                            <strong>Get a real diagnosis</strong>
-                            <span>Not generic advice. What actually went wrong and why.</span>
-                        </div>
-                    </div>
-                    <div className="splash-feature">
-                        <div className="splash-feature-num">3</div>
-                        <div>
-                            <strong>Build over time</strong>
-                            <span>Your coach remembers every conversation. Progress compounds.</span>
-                        </div>
-                    </div>
                 </div>
             </div>
         </div>
