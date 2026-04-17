@@ -154,13 +154,7 @@ Resources:
         IgnorePublicAcls: true
         RestrictPublicBuckets: true
 
-  # --- Pinpoint analytics ---
-  PinpointApp:
-    Type: AWS::Pinpoint::App
-    Properties:
-      Name: intension-analytics
-
-  # --- DynamoDB for visitor tracking (first-seen timestamps) ---
+  # --- DynamoDB for visitor tracking ---
   VisitorTable:
     Type: AWS::DynamoDB::Table
     Properties:
@@ -207,7 +201,6 @@ Resources:
           MEMORY_TABLE: !Ref MemoryTable
           ACTIONS_TABLE: !Ref ActionsTable
           USAGE_TABLE: !Ref UsageTable
-          PINPOINT_APP_ID: !Ref PinpointApp
           VISITOR_TABLE: !Ref VisitorTable
           COGNITO_USER_POOL_ID: !Ref UserPool
           COGNITO_CLIENT_ID: !Ref UserPoolClient
@@ -227,9 +220,8 @@ Resources:
         - Statement:
             - Effect: Allow
               Action:
-                - mobiletargeting:PutEvents
-                - mobiletargeting:UpdateEndpoint
-              Resource: !Sub "arn:aws:mobiletargeting:${AWS::Region}:${AWS::AccountId}:apps/${PinpointApp}/*"
+                - cloudwatch:PutMetricData
+              Resource: "*"
         - S3ReadPolicy:
             BucketName: !Ref DataBucket
         - Statement:
@@ -380,6 +372,42 @@ Resources:
                 "metrics": [
                   ["AWS/ApiGateway", "4xx", "ApiId", "${CoachApi}", {"stat": "Sum"}],
                   ["AWS/ApiGateway", "5xx", "ApiId", "${CoachApi}", {"stat": "Sum"}]
+                ],
+                "period": 300,
+                "region": "${AWS::Region}"
+              }
+            },
+            {
+              "type": "metric",
+              "x": 0, "y": 12, "width": 8, "height": 6,
+              "properties": {
+                "title": "Sessions Started",
+                "metrics": [
+                  ["Intension", "session_started", "App", "intension", {"stat": "Sum"}]
+                ],
+                "period": 300,
+                "region": "${AWS::Region}"
+              }
+            },
+            {
+              "type": "metric",
+              "x": 8, "y": 12, "width": 8, "height": 6,
+              "properties": {
+                "title": "Messages Sent",
+                "metrics": [
+                  ["Intension", "message_sent", "App", "intension", {"stat": "Sum"}]
+                ],
+                "period": 300,
+                "region": "${AWS::Region}"
+              }
+            },
+            {
+              "type": "metric",
+              "x": 16, "y": 12, "width": 8, "height": 6,
+              "properties": {
+                "title": "Returning Sessions",
+                "metrics": [
+                  ["Intension", "session_returned", "App", "intension", {"stat": "Sum"}]
                 ],
                 "period": 300,
                 "region": "${AWS::Region}"
