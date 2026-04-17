@@ -1,6 +1,9 @@
 import { useState, useRef, useCallback } from 'react';
 import './ChatInput.css';
 
+const ALLOWED_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
+const MAX_IMAGES = 5;
+
 function fileToBase64(file) {
     return new Promise((resolve, reject) => {
         const reader = new FileReader();
@@ -16,8 +19,19 @@ function fileToBase64(file) {
 export default function ChatInput({ onSend, disabled, placeholder = "Start typing..." }) {
     const [value, setValue] = useState('');
     const [images, setImages] = useState([]);
+    const [isDragging, setIsDragging] = useState(false);
     const textareaRef = useRef(null);
     const fileInputRef = useRef(null);
+    const dragCounter = useRef(0);
+
+    const addFiles = useCallback(async (files) => {
+        const valid = files.filter(f => ALLOWED_TYPES.includes(f.type));
+        if (valid.length === 0) return;
+        const toAdd = valid.slice(0, Math.max(0, MAX_IMAGES - images.length));
+        if (toAdd.length === 0) return;
+        const converted = await Promise.all(toAdd.map(fileToBase64));
+        setImages(prev => [...prev, ...converted].slice(0, MAX_IMAGES));
+    }, [images.length]);
 
     const autosize = useCallback(() => {
         const el = textareaRef.current;
@@ -47,12 +61,7 @@ export default function ChatInput({ onSend, disabled, placeholder = "Start typin
 
     const handleFileChange = async (e) => {
         const files = Array.from(e.target.files || []);
-        if (files.length === 0) return;
-        const allowed = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
-        const valid = files.filter(f => allowed.includes(f.type));
-        const toAdd = valid.slice(0, Math.max(0, 5 - images.length));
-        const converted = await Promise.all(toAdd.map(fileToBase64));
-        setImages(prev => [...prev, ...converted]);
+        await addFiles(files);
         if (fileInputRef.current) fileInputRef.current.value = '';
     };
 
@@ -66,13 +75,59 @@ export default function ChatInput({ onSend, disabled, placeholder = "Start typin
         if (imageItems.length === 0) return;
         e.preventDefault();
         const files = imageItems.map(i => i.getAsFile()).filter(Boolean);
-        const toAdd = files.slice(0, Math.max(0, 5 - images.length));
-        const converted = await Promise.all(toAdd.map(fileToBase64));
-        setImages(prev => [...prev, ...converted]);
+        await addFiles(files);
+    };
+
+    const hasImageDrag = (e) => {
+        const types = e.dataTransfer?.types;
+        if (!types) return false;
+        return Array.from(types).includes('Files');
+    };
+
+    const handleDragEnter = (e) => {
+        if (disabled || !hasImageDrag(e)) return;
+        e.preventDefault();
+        dragCounter.current += 1;
+        setIsDragging(true);
+    };
+
+    const handleDragOver = (e) => {
+        if (disabled || !hasImageDrag(e)) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'copy';
+    };
+
+    const handleDragLeave = (e) => {
+        if (disabled) return;
+        e.preventDefault();
+        dragCounter.current = Math.max(0, dragCounter.current - 1);
+        if (dragCounter.current === 0) setIsDragging(false);
+    };
+
+    const handleDrop = async (e) => {
+        if (disabled) return;
+        e.preventDefault();
+        dragCounter.current = 0;
+        setIsDragging(false);
+        const files = Array.from(e.dataTransfer?.files || []);
+        if (files.length === 0) return;
+        await addFiles(files);
     };
 
     return (
-        <form className="input-box" onSubmit={handleSubmit}>
+        <form
+            className={`input-box${isDragging ? ' dragging' : ''}`}
+            onSubmit={handleSubmit}
+            onDragEnter={handleDragEnter}
+            onDragOver={handleDragOver}
+            onDragLeave={handleDragLeave}
+            onDrop={handleDrop}
+        >
+            {isDragging && (
+                <div className="input-drop-overlay" aria-hidden="true">
+                    Drop images to attach
+                </div>
+            )}
             {images.length > 0 && (
                 <div className="input-previews">
                     {images.map((img, i) => (
@@ -90,7 +145,7 @@ export default function ChatInput({ onSend, disabled, placeholder = "Start typin
                     type="button"
                     className="attach-btn"
                     onClick={() => fileInputRef.current?.click()}
-                    disabled={disabled || images.length >= 5}
+                    disabled={disabled || images.length >= MAX_IMAGES}
                     title="Attach image"
                 >
                     <svg viewBox="0 0 24 24"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" /></svg>
