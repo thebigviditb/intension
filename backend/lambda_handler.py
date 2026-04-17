@@ -116,10 +116,11 @@ def _record_usage(user_id: str, input_tokens: int, output_tokens: int):
         return
     try:
         from datetime import datetime, timezone
+        from decimal import Decimal
         today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
         cost_input = (input_tokens / 1_000_000) * PRICE_PER_M_INPUT
         cost_output = (output_tokens / 1_000_000) * PRICE_PER_M_OUTPUT
-        cost = round(cost_input + cost_output, 6)
+        cost = Decimal(str(round(cost_input + cost_output, 6)))
         ttl = int(time.time()) + 365 * 86400  # keep for 1 year
 
         table.update_item(
@@ -132,7 +133,7 @@ def _record_usage(user_id: str, input_tokens: int, output_tokens: int):
             ExpressionAttributeValues={
                 ":it": input_tokens,
                 ":ot": output_tokens,
-                ":cost": round(cost * 1000000) / 1000000,  # DynamoDB decimal precision
+                ":cost": cost,
                 ":one": 1,
                 ":ttl": ttl,
             },
@@ -283,7 +284,7 @@ def _check_rate_limit(key: str, is_auth: bool) -> tuple[bool, str]:
             },
             ReturnValues="ALL_NEW",
         )
-        item = resp["Item"]
+        item = resp.get("Attributes", {})
 
         if int(item["hour_window"]) != hour_window:
             item["hour_window"] = hour_window
@@ -476,7 +477,8 @@ def _handle_chat(event: dict) -> dict:
         if memory.detect_new_session(mem["last_updated"]) and mem["current_session"]:
             llm_client = coach.client
             def llm_call(system, messages, max_tokens):
-                return _call_llm(llm_client, system, messages, max_tokens)
+                result = _call_llm(llm_client, system, messages, max_tokens)
+                return result["text"]
             new_summary = memory.compress_session(
                 mem["summary"], mem["current_session"], llm_call
             )
@@ -498,7 +500,8 @@ def _handle_chat(event: dict) -> dict:
         if memory.should_compress(mem["current_session"]):
             llm_client = coach.client
             def llm_call_mid(system, messages, max_tokens):
-                return _call_llm(llm_client, system, messages, max_tokens)
+                result = _call_llm(llm_client, system, messages, max_tokens)
+                return result["text"]
             new_summary = memory.compress_session(
                 mem["summary"], mem["current_session"], llm_call_mid
             )
