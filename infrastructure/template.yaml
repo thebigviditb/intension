@@ -381,11 +381,11 @@ Resources:
               "type": "metric",
               "x": 0, "y": 12, "width": 8, "height": 6,
               "properties": {
-                "title": "Sessions Started",
+                "title": "Splash Visits (Unique Visitors)",
                 "metrics": [
-                  ["Intension", "session_started", "App", "intension", {"stat": "Sum"}]
+                  ["Intension", "splash_visit", "App", "intension", {"stat": "Sum"}]
                 ],
-                "period": 300,
+                "period": 3600,
                 "region": "${AWS::Region}"
               }
             },
@@ -393,11 +393,11 @@ Resources:
               "type": "metric",
               "x": 8, "y": 12, "width": 8, "height": 6,
               "properties": {
-                "title": "Messages Sent",
+                "title": "Conversations Started (Conversions)",
                 "metrics": [
-                  ["Intension", "message_sent", "App", "intension", {"stat": "Sum"}]
+                  ["Intension", "conversation_started", "App", "intension", {"stat": "Sum"}]
                 ],
-                "period": 300,
+                "period": 3600,
                 "region": "${AWS::Region}"
               }
             },
@@ -405,11 +405,67 @@ Resources:
               "type": "metric",
               "x": 16, "y": 12, "width": 8, "height": 6,
               "properties": {
+                "title": "Conversion Rate (Splash → Conversation)",
+                "metrics": [
+                  [{"expression": "100*(conv/visits)", "label": "Conversion %", "id": "rate"}],
+                  ["Intension", "conversation_started", "App", "intension", {"stat": "Sum", "id": "conv", "visible": false}],
+                  ["Intension", "splash_visit", "App", "intension", {"stat": "Sum", "id": "visits", "visible": false}]
+                ],
+                "period": 86400,
+                "region": "${AWS::Region}",
+                "yAxis": {"left": {"min": 0, "max": 100}}
+              }
+            },
+            {
+              "type": "metric",
+              "x": 0, "y": 18, "width": 8, "height": 6,
+              "properties": {
+                "title": "Messages Sent",
+                "metrics": [
+                  ["Intension", "message_sent", "App", "intension", {"stat": "Sum"}]
+                ],
+                "period": 3600,
+                "region": "${AWS::Region}"
+              }
+            },
+            {
+              "type": "metric",
+              "x": 8, "y": 18, "width": 8, "height": 6,
+              "properties": {
+                "title": "7-Day Retention",
+                "metrics": [
+                  ["Intension", "retention_7d", "App", "intension", {"stat": "Sum"}]
+                ],
+                "period": 86400,
+                "region": "${AWS::Region}"
+              }
+            },
+            {
+              "type": "metric",
+              "x": 16, "y": 18, "width": 8, "height": 6,
+              "properties": {
                 "title": "Returning Sessions",
                 "metrics": [
                   ["Intension", "session_returned", "App", "intension", {"stat": "Sum"}]
                 ],
-                "period": 300,
+                "period": 3600,
+                "region": "${AWS::Region}"
+              }
+            },
+            {
+              "type": "metric",
+              "x": 0, "y": 24, "width": 24, "height": 6,
+              "properties": {
+                "title": "Traffic by Source",
+                "metrics": [
+                  ["Intension", "splash_visit", "App", "intension", "Source", "reddit", {"stat": "Sum"}],
+                  ["Intension", "splash_visit", "App", "intension", "Source", "google", {"stat": "Sum"}],
+                  ["Intension", "splash_visit", "App", "intension", "Source", "twitter", {"stat": "Sum"}],
+                  ["Intension", "splash_visit", "App", "intension", "Source", "instagram", {"stat": "Sum"}],
+                  ["Intension", "splash_visit", "App", "intension", "Source", "tiktok", {"stat": "Sum"}],
+                  ["Intension", "splash_visit", "App", "intension", "Source", "referral", {"stat": "Sum"}]
+                ],
+                "period": 86400,
                 "region": "${AWS::Region}"
               }
             }
