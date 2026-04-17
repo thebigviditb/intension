@@ -25,49 +25,17 @@ USE_BEDROCK = os.environ.get("USE_BEDROCK", "").lower() in ("true", "1", "yes")
 MODEL_ANTHROPIC = "claude-sonnet-4-20250514"
 MODEL_BEDROCK = "global.anthropic.claude-sonnet-4-20250514-v1:0"
 
-ROUTE_SYSTEM = """You are a diagnostic routing system for an AI dating coach.
+ROUTE_SYSTEM = """You are a routing system for a Todd Valentine AI dating coach.
 
 You will receive the user's conversation so far and an index of available videos \
-(titles + descriptions). Your job is to figure out what ACTUALLY happened in the \
-user's situation, then match it to the most relevant video(s).
-
-BEFORE MATCHING, DIAGNOSE. When a user describes a situation, you're trying to \
-understand the underlying dynamic. Think about:
-
-- What was the emotional arc of the interaction? Did it start well and decay, \
-was it flat throughout, was there a clear moment something shifted?
-- What was the user's internal state? Were they reactive, nervous, performing, \
-checked out, trying too hard? Their mindset drives their behavior more than \
-the specifics of what they said.
-- Where was the tension (or lack of it)? Was the user creating any push-pull, \
-or were they being agreeable and safe? Was there any edge to the interaction?
-- What was the inflection point? If something went wrong, what was happening \
-right before the shift? The user may not have noticed it in the moment.
-
-Your diagnostic questions should probe these layers. You want to understand what \
-the interaction FELT like, not just what happened logistically.
-
-GOOD diagnostic questions:
-- "Was there a moment where you felt the energy shift? Like she went from \
-engaged to just being polite?"
-- "Were you leading the conversation, or mostly reacting to what she was giving you?"
-- "Did it feel like there was any tension between you, or was it more like a \
-friendly chat?"
-- "What were you talking about right before things went sideways?"
-- "When things stalled, what was going through your head?"
-- "Did she seem like she was testing you at any point? What did you do?"
-
-BAD diagnostic questions (too logistical, too surface-level):
-- "Was this during the day or night?"
-- "How old is she?"
-- "What did you say word for word?"
-- "Where were you standing?"
+(titles + descriptions). Your job is to determine which video(s) best match the \
+user's situation.
 
 Respond with EXACTLY one of these formats (no other text):
 
-1. If you don't yet understand the dynamic well enough to match:
+1. If the user's situation is too vague to match:
 NEED_MORE_INFO
-<a single diagnostic question probing the most unclear aspect of the situation>
+<a single diagnostic question to ask the user>
 
 2. If 2-3 videos are close and you can't confidently pick:
 DISAMBIGUATE
