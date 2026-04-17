@@ -97,28 +97,11 @@
     padding: 2rem;
 }
 
-.carousel-brand {
-    font-size: clamp(2rem, 5vw, 3rem);
-    font-weight: 700;
+.chat-empty h1 {
+    font-size: clamp(1.5rem, 3.5vw, 2rem);
+    font-weight: 600;
     letter-spacing: -0.02em;
-    margin-bottom: 1.5rem;
-    color: var(--text);
-}
-
-.carousel-question {
     color: var(--text-muted);
-    font-size: clamp(1rem, 2.5vw, 1.2rem);
-    font-style: italic;
-    min-height: 2em;
-    transition: opacity 0.4s ease;
-}
-
-.carousel-question.fade-in {
-    opacity: 1;
-}
-
-.carousel-question.fade-out {
-    opacity: 0;
 }
 
 /* Input area */
