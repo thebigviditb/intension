@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import useAuth from '../hooks/useAuth';
 import useChat from '../hooks/useChatContext';
@@ -7,18 +7,40 @@ import ChatInput from '../components/ChatInput';
 import MessageList from '../components/MessageList';
 import './Chat.css';
 
+const API_BASE = (process.env.REACT_APP_API_URL || "https://5xg0tfvwd2.execute-api.us-west-2.amazonaws.com/prod/api/chat").replace('/api/chat', '');
+
 export default function ChatPage() {
     const auth = useAuth();
     const navigate = useNavigate();
     const chat = useChat();
     const { createAction } = useActions();
     const scrollRef = useRef(null);
+    const [onboarded, setOnboarded] = useState(null); // null = loading, true/false
 
     useEffect(() => {
         if (scrollRef.current) {
             scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
         }
     }, [chat.messages, chat.busy]);
+
+    // Check onboarding status
+    useEffect(() => {
+        (async () => {
+            try {
+                const token = await auth?.getIdToken();
+                if (!token) return;
+                const res = await fetch(`${API_BASE}/api/profile`, {
+                    headers: { Authorization: `Bearer ${token}` },
+                });
+                if (res.ok) {
+                    const data = await res.json();
+                    setOnboarded(!!data.onboarding?.completed);
+                }
+            } catch (e) {
+                setOnboarded(false);
+            }
+        })();
+    }, [auth]);
 
     return (
         <div className="chat-app">
@@ -41,6 +63,12 @@ export default function ChatPage() {
             </header>
 
             <div className="chat-thread" ref={scrollRef}>
+                {onboarded === false && (
+                    <div className="onboard-banner">
+                        <span>Complete onboarding so InTension has a better idea of who you are</span>
+                        <button onClick={() => navigate('/onboard')}>Set up</button>
+                    </div>
+                )}
                 {chat.messages.length === 0 ? (
                     <div className="chat-empty">
                         <h1>What's on your mind?</h1>

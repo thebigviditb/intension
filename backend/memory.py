@@ -59,11 +59,11 @@ def _get_memory_table():
 def load_memory(user_id: str) -> dict:
     """
     Load user memory. Returns:
-        {"summary": str, "current_session": list[dict], "last_updated": int}
+        {"summary": str, "current_session": list[dict], "last_updated": int, "onboarding": dict}
     """
     table = _get_memory_table()
     if not table:
-        return {"summary": "", "current_session": [], "last_updated": 0}
+        return {"summary": "", "current_session": [], "last_updated": 0, "onboarding": {}}
     try:
         resp = table.get_item(Key={"user_id": user_id})
         item = resp.get("Item", {})
@@ -71,10 +71,11 @@ def load_memory(user_id: str) -> dict:
             "summary": item.get("summary", ""),
             "current_session": item.get("current_session", []),
             "last_updated": int(item.get("last_updated", 0)),
+            "onboarding": item.get("onboarding", {}),
         }
     except Exception as e:
         print(f"Failed to load memory: {e}")
-        return {"summary": "", "current_session": [], "last_updated": 0}
+        return {"summary": "", "current_session": [], "last_updated": 0, "onboarding": {}}
 
 
 def save_memory(user_id: str, summary: str, current_session: list[dict]):

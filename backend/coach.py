@@ -68,9 +68,9 @@ Respond with ONLY the question, nothing else.
 RESPOND_SYSTEM = """You are an AI dating coach. The transcripts below are your knowledge base.
 
 RULES:
-- Use the transcript directly. Pull relevant chunks, don't paraphrase into generic advice.
+- Use the transcript directly. Pull relevant chunks, don't paraphrase into generic advice. Only edit the transcript material when necessary for clarity or grammar.
 - Never invent details the user didn't state. Only use facts they gave you.
-- Speak as yourself. Never reference Todd, a coach, source material, or teachings.
+- Speak as yourself. Never reference Todd or where the material came from.
 - Diagnose what actually happened, not what the user thinks happened. If their frame is wrong, say so.
 - Be direct and concise. Say it once. If 3 sentences work, don't use 6.
 - If a topic is complex, ask if they want the overview or full breakdown before dumping everything.
@@ -293,10 +293,45 @@ class Coach:
     # ---------- LLM calls ----------
 
     @staticmethod
-    def _build_memory_prefix(user_summary: str) -> str:
-        if not user_summary:
-            return ""
-        return f"""--- USER HISTORY ---
+    def _build_memory_prefix(user_summary: str, onboarding: dict | None = None) -> str:
+        parts = []
+
+        if onboarding and onboarding.get("completed"):
+            methods = ", ".join(onboarding.get("dating_methods", []))
+            blocker = onboarding.get("blocker", "")
+            blocker_other = onboarding.get("blocker_other", "")
+            goal = onboarding.get("goal", "")
+            goal_other = onboarding.get("goal_other", "")
+
+            profile_lines = []
+            if methods:
+                profile_lines.append(f"Dating style: {methods}")
+            if blocker == "other" and blocker_other:
+                profile_lines.append(f"Biggest challenge: {blocker_other}")
+            elif blocker:
+                labels = {
+                    "not_the_type": "Doesn't feel like the type girls go for",
+                    "nothing_lands": "Puts himself out there but nothing lands",
+                    "things_fizzle": "Things start well but fizzle out",
+                    "grow_relationship": "Has a girlfriend, wants to grow the relationship",
+                    "generating_attraction": "Has trouble generating attraction",
+                }
+                profile_lines.append(f"Biggest challenge: {labels.get(blocker, blocker)}")
+            if goal == "other" and goal_other:
+                profile_lines.append(f"Goal: {goal_other}")
+            elif goal:
+                labels = {
+                    "monogamous": "Find a great monogamous relationship",
+                    "casual": "Build a roster / casual dating",
+                    "social_dynamics": "Understand social dynamics",
+                }
+                profile_lines.append(f"Goal: {labels.get(goal, goal)}")
+
+            if profile_lines:
+                parts.append("--- USER PROFILE ---\n" + "\n".join(profile_lines) + "\n---\n")
+
+        if user_summary:
+            parts.append(f"""--- USER HISTORY ---
 You have an ongoing coaching relationship with this user. Here is what you know \
 about them from past sessions:
 
@@ -308,11 +343,12 @@ If you see that the user completed an action, acknowledge it and ask how it went
 This is a key coaching moment.
 
 ---
+""")
 
-"""
+        return "\n".join(parts)
 
-    def _call_route(self, messages: list[dict], user_summary: str = "") -> tuple[Action, list[str], LLMUsage]:
-        system = self._build_memory_prefix(user_summary) + ROUTE_SYSTEM.format(index=self._format_index())
+    def _call_route(self, messages: list[dict], user_summary: str = "", onboarding: dict | None = None) -> tuple[Action, list[str], LLMUsage]:
+        system = self._build_memory_prefix(user_summary, onboarding) + ROUTE_SYSTEM.format(index=self._format_index())
         result = _call_llm(
             self.client,
             system=system,
@@ -322,8 +358,8 @@ This is a key coaching moment.
         action, payload = self._parse_route_response(result["text"])
         return action, payload, result["usage"]
 
-    def _call_disambiguate(self, video_ids: list[str], user_summary: str = "") -> tuple[str, LLMUsage]:
-        system = self._build_memory_prefix(user_summary) + DISAMBIGUATE_SYSTEM.format(candidates=self._format_candidates(video_ids))
+    def _call_disambiguate(self, video_ids: list[str], user_summary: str = "", onboarding: dict | None = None) -> tuple[str, LLMUsage]:
+        system = self._build_memory_prefix(user_summary, onboarding) + DISAMBIGUATE_SYSTEM.format(candidates=self._format_candidates(video_ids))
         result = _call_llm(
             self.client,
             system=system,
@@ -332,9 +368,9 @@ This is a key coaching moment.
         )
         return result["text"].strip(), result["usage"]
 
-    def _call_respond(self, messages: list[dict], video_ids: list[str], user_summary: str = "") -> dict:
+    def _call_respond(self, messages: list[dict], video_ids: list[str], user_summary: str = "", onboarding: dict | None = None) -> dict:
         """Returns {"text": str, "proposed_action": str|None, "estimated_minutes": int|None, "usage": LLMUsage}."""
-        system = self._build_memory_prefix(user_summary) + RESPOND_SYSTEM.format(transcripts=self._format_transcripts(video_ids))
+        system = self._build_memory_prefix(user_summary, onboarding) + RESPOND_SYSTEM.format(transcripts=self._format_transcripts(video_ids))
         result = _call_llm(
             self.client,
             system=system,
@@ -384,7 +420,7 @@ This is a key coaching moment.
             content.append({"type": "text", "text": text})
         return content
 
-    def handle_turn(self, history: list[dict], user_message: str, user_summary: str = "", images: list[dict] | None = None) -> CoachResponse:
+    def handle_turn(self, history: list[dict], user_message: str, user_summary: str = "", images: list[dict] | None = None, onboarding: dict | None = None) -> CoachResponse:
         """
         Run one conversation turn.
 
@@ -398,7 +434,7 @@ This is a key coaching moment.
         user_content = self._build_user_content(user_message, images)
         messages = list(history) + [{"role": "user", "content": user_content}]
 
-        action, payload, route_usage = self._call_route(messages, user_summary)
+        action, payload, route_usage = self._call_route(messages, user_summary, onboarding)
         total_usage = route_usage
 
         proposed_action = None
@@ -406,10 +442,10 @@ This is a key coaching moment.
         if action == "NEED_MORE_INFO":
             reply = " ".join(payload)
         elif action == "DISAMBIGUATE":
-            reply, disamb_usage = self._call_disambiguate(payload, user_summary)
+            reply, disamb_usage = self._call_disambiguate(payload, user_summary, onboarding)
             total_usage = total_usage + disamb_usage
         else:  # MATCHED
-            respond_result = self._call_respond(messages, payload, user_summary)
+            respond_result = self._call_respond(messages, payload, user_summary, onboarding)
             reply = respond_result["text"]
             proposed_action = respond_result["proposed_action"]
             estimated_minutes = respond_result["estimated_minutes"]

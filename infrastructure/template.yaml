@@ -287,6 +287,18 @@ Resources:
             Path: /api/usage
             Method: GET
             ApiId: !Ref CoachApi
+        OnboardApi:
+          Type: HttpApi
+          Properties:
+            Path: /api/onboard
+            Method: POST
+            ApiId: !Ref CoachApi
+        ProfileApi:
+          Type: HttpApi
+          Properties:
+            Path: /api/profile
+            Method: GET
+            ApiId: !Ref CoachApi
         PingApi:
           Type: HttpApi
           Properties:

@@ -490,7 +490,7 @@ def _handle_chat(event: dict) -> dict:
 
         # Run coach with memory-aware context
         images = body.get("images") or None
-        result = coach.handle_turn(history_for_coach, body["message"], user_summary=mem["summary"], images=images)
+        result = coach.handle_turn(history_for_coach, body["message"], user_summary=mem["summary"], images=images, onboarding=mem.get("onboarding"))
 
         # Append to current session (text only for memory, images are too large to store)
         mem["current_session"].append({"role": "user", "content": body["message"] or "[sent an image]"})
@@ -759,6 +759,103 @@ def _handle_usage(event: dict) -> dict:
         return _response(500, {"error": "Failed to load usage."})
 
 
+# ---------- Onboarding ----------
+
+VALID_DATING_METHODS = {"cold_approach", "dating_apps", "social_circles"}
+VALID_BLOCKERS = {
+    "not_the_type", "nothing_lands", "things_fizzle",
+    "grow_relationship", "generating_attraction", "other"
+}
+VALID_GOALS = {"monogamous", "casual", "social_dynamics", "other"}
+
+
+def _handle_onboard(event: dict) -> dict:
+    user = _extract_user(event)
+    if not user:
+        return _response(401, {"error": "Sign in required."})
+
+    # Check if already onboarded
+    mem = memory.load_memory(user["user_id"])
+    if mem.get("onboarding", {}).get("completed"):
+        return _response(409, {"error": "Onboarding already completed."})
+
+    try:
+        raw = event.get("body") or "{}"
+        if event.get("isBase64Encoded"):
+            import base64
+            raw = base64.b64decode(raw).decode("utf-8")
+        data = json.loads(raw)
+    except (json.JSONDecodeError, ValueError):
+        return _response(400, {"error": "Invalid JSON body."})
+
+    # Validate
+    dating_methods = data.get("dating_methods", [])
+    if not isinstance(dating_methods, list) or not all(m in VALID_DATING_METHODS for m in dating_methods):
+        return _response(400, {"error": "Invalid dating methods."})
+    if not dating_methods:
+        return _response(400, {"error": "Select at least one dating method."})
+
+    blocker = data.get("blocker", "")
+    if blocker not in VALID_BLOCKERS:
+        return _response(400, {"error": "Invalid blocker selection."})
+    blocker_other = ""
+    if blocker == "other":
+        blocker_other = data.get("blocker_other", "").strip()[:200]
+        if not blocker_other:
+            return _response(400, {"error": "Please specify your blocker."})
+
+    goal = data.get("goal", "")
+    if goal not in VALID_GOALS:
+        return _response(400, {"error": "Invalid goal selection."})
+    goal_other = ""
+    if goal == "other":
+        goal_other = data.get("goal_other", "").strip()[:200]
+        if not goal_other:
+            return _response(400, {"error": "Please specify your goal."})
+
+    # Save onboarding
+    table = memory._get_memory_table()
+    if not table:
+        return _response(500, {"error": "Storage not configured."})
+
+    now = int(time.time())
+    onboarding = {
+        "completed": True,
+        "dating_methods": dating_methods,
+        "blocker": blocker,
+        "blocker_other": blocker_other,
+        "goal": goal,
+        "goal_other": goal_other,
+        "completed_at": now,
+    }
+
+    try:
+        table.update_item(
+            Key={"user_id": user["user_id"]},
+            UpdateExpression="SET onboarding = :ob",
+            ExpressionAttributeValues={":ob": onboarding},
+        )
+    except Exception as e:
+        print(f"Failed to save onboarding: {e}")
+        return _response(500, {"error": "Failed to save onboarding."})
+
+    return _response(200, {"onboarding": onboarding})
+
+
+def _handle_get_profile(event: dict) -> dict:
+    user = _extract_user(event)
+    if not user:
+        return _response(401, {"error": "Sign in required."})
+
+    mem = memory.load_memory(user["user_id"])
+    onboarding = mem.get("onboarding", {"completed": False})
+
+    return _response(200, {
+        "email": user["email"],
+        "onboarding": onboarding,
+    })
+
+
 # ---------- Ping (anonymous session tracking) ----------
 
 def _handle_ping(event: dict) -> dict:
@@ -878,6 +975,10 @@ def handler(event: dict, context: Any) -> dict:
         return _handle_update_action(event)
     elif "/api/actions/" in path and method == "DELETE":
         return _handle_delete_action(event)
+    elif path.endswith("/api/onboard") and method == "POST":
+        return _handle_onboard(event)
+    elif path.endswith("/api/profile") and method == "GET":
+        return _handle_get_profile(event)
     elif path.endswith("/api/ping") and method == "POST":
         return _handle_ping(event)
     elif path.endswith("/api/usage") and method == "GET":

@@ -68,6 +68,40 @@
     background: var(--surface);
 }
 
+/* Onboarding banner */
+
+.onboard-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 0.7rem 1.25rem;
+    background: rgba(200, 164, 110, 0.06);
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+}
+
+.onboard-banner span {
+    font-size: 0.85rem;
+    color: var(--text-muted);
+}
+
+.onboard-banner button {
+    background: var(--accent);
+    color: var(--bg);
+    border: none;
+    padding: 0.35rem 0.85rem;
+    border-radius: 6px;
+    font-size: 0.8rem;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.onboard-banner button:hover {
+    background: var(--accent-hover);
+}
+
 /* Thread */
 
 .chat-thread {

@@ -1,0 +1,140 @@
+.onboard {
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 2rem;
+    background: var(--bg);
+}
+
+.onboard-card {
+    max-width: 480px;
+    width: 100%;
+}
+
+.onboard-step h2 {
+    font-size: 1.35rem;
+    font-weight: 600;
+    margin-bottom: 0.5rem;
+    color: var(--text);
+}
+
+.onboard-hint {
+    font-size: 0.82rem;
+    color: var(--text-muted);
+    margin-bottom: 1.25rem;
+}
+
+.onboard-options {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    margin-top: 1rem;
+}
+
+.onboard-option {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    color: var(--text);
+    padding: 0.75rem 1rem;
+    border-radius: 8px;
+    font-size: 0.9rem;
+    text-align: left;
+    cursor: pointer;
+    transition: border-color 0.15s, background 0.15s;
+}
+
+.onboard-option:hover {
+    background: var(--surface-hover);
+}
+
+.onboard-option.selected {
+    border-color: var(--accent);
+    background: rgba(200, 164, 110, 0.08);
+}
+
+.onboard-input {
+    width: 100%;
+    margin-top: 0.75rem;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    color: var(--text);
+    padding: 0.7rem 0.85rem;
+    border-radius: 8px;
+    font-family: inherit;
+    font-size: 0.9rem;
+    outline: none;
+}
+
+.onboard-input:focus {
+    border-color: var(--accent);
+}
+
+.onboard-input::placeholder {
+    color: var(--text-faint);
+}
+
+.onboard-actions {
+    display: flex;
+    gap: 0.5rem;
+    margin-top: 2rem;
+}
+
+.onboard-btn {
+    padding: 0.7rem 1.5rem;
+    border-radius: 8px;
+    font-weight: 600;
+    font-size: 0.9rem;
+    cursor: pointer;
+    border: none;
+}
+
+.onboard-btn.next {
+    background: var(--accent);
+    color: var(--bg);
+    flex: 1;
+}
+
+.onboard-btn.next:hover:not(:disabled) {
+    background: var(--accent-hover);
+}
+
+.onboard-btn.next:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+}
+
+.onboard-btn.back {
+    background: var(--surface);
+    color: var(--text-muted);
+    border: 1px solid var(--border);
+}
+
+.onboard-btn.back:hover {
+    color: var(--text);
+}
+
+.onboard-skip {
+    display: block;
+    margin-top: 1.25rem;
+    background: none;
+    border: none;
+    color: var(--text-faint);
+    font-size: 0.8rem;
+    cursor: pointer;
+    text-align: center;
+    width: 100%;
+}
+
+.onboard-skip:hover {
+    color: var(--text-muted);
+}
+
+.onboard-error {
+    margin-top: 1rem;
+    background: #2a1515;
+    color: #e8a0a0;
+    padding: 0.6rem 0.85rem;
+    border-radius: 8px;
+    font-size: 0.85rem;
+}
