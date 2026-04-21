@@ -17,6 +17,12 @@ import boto3
 import whisper
 
 BEDROCK_MODEL = "global.anthropic.claude-sonnet-4-20250514-v1:0"
+PRICE_PER_M_INPUT = 3.0
+PRICE_PER_M_OUTPUT = 15.0
+
+# Running totals
+_total_input_tokens = 0
+_total_output_tokens = 0
 
 URLS_FILE = "urls.txt"
 DATA_DIR = "data"
@@ -139,7 +145,8 @@ def download_audio(url: str, video_id: str, title: str) -> str:
 
 
 def call_bedrock(client, prompt: str, max_tokens: int = 4096) -> str:
-    """Call Claude via Bedrock and return the text response."""
+    """Call Claude via Bedrock and return the text response. Tracks token usage."""
+    global _total_input_tokens, _total_output_tokens
     body = json.dumps({
         "anthropic_version": "bedrock-2023-05-31",
         "max_tokens": max_tokens,
@@ -152,7 +159,22 @@ def call_bedrock(client, prompt: str, max_tokens: int = 4096) -> str:
         body=body,
     )
     result = json.loads(response["body"].read())
+    usage = result.get("usage", {})
+    _total_input_tokens += usage.get("input_tokens", 0)
+    _total_output_tokens += usage.get("output_tokens", 0)
     return result["content"][0]["text"]
+
+
+def print_cost_summary():
+    cost_input = (_total_input_tokens / 1_000_000) * PRICE_PER_M_INPUT
+    cost_output = (_total_output_tokens / 1_000_000) * PRICE_PER_M_OUTPUT
+    total = cost_input + cost_output
+    print(f"\n--- Cost Summary ---")
+    print(f"Input tokens:  {_total_input_tokens:,}")
+    print(f"Output tokens: {_total_output_tokens:,}")
+    print(f"Input cost:    ${cost_input:.4f}")
+    print(f"Output cost:   ${cost_output:.4f}")
+    print(f"Total cost:    ${total:.4f}")
 
 
 def transcribe_audio(audio_path: str, video_id: str, model) -> str:
@@ -386,6 +408,8 @@ def preprocess():
 
     # Auto-generate TOC for any indexed videos that are missing it
     _backfill_tocs(index, claude_client)
+
+    print_cost_summary()
 
 
 def _backfill_tocs(index: list[dict], claude_client=None):
