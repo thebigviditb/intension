@@ -531,6 +531,8 @@ def _handle_chat(event: dict) -> dict:
         response_body["proposed_action"] = result.proposed_action
         if result.estimated_minutes:
             response_body["estimated_minutes"] = result.estimated_minutes
+    if result.sources:
+        response_body["sources"] = result.sources
     return _response(200, response_body)
 
 

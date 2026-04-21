@@ -118,6 +118,7 @@ class CoachResponse:
     proposed_action: str | None = None  # real-world action suggested via tool call
     estimated_minutes: int | None = None  # LLM-estimated time to complete
     usage: LLMUsage | None = None  # total token usage across all LLM calls this turn
+    sources: list[str] | None = None  # video titles used for the response
 
 
 def _create_client(api_key: str | None = None):
@@ -430,10 +431,10 @@ This is a key coaching moment.
 
         return "\n".join(parts)
 
-    def _call_route(self, messages: list[dict], user_summary: str = "", onboarding: dict | None = None) -> tuple[Action, list[str], str | None, LLMUsage]:
+    def _call_route(self, messages: list[dict], user_summary: str = "", onboarding: dict | None = None) -> tuple[Action, list[str], str | None, list[str] | None, LLMUsage]:
         """
-        Route + Navigate combined. Returns (action, payload, transcript_text, usage).
-        transcript_text is populated only for MATCHED (pre-loaded via Navigate).
+        Route + Navigate combined. Returns (action, payload, transcript_text, sources, usage).
+        transcript_text and sources are populated only for MATCHED.
         """
         system = self._build_memory_prefix(user_summary, onboarding) + ROUTE_SYSTEM.format(index=self._format_index())
         result = _call_llm(
@@ -445,12 +446,19 @@ This is a key coaching moment.
         action, payload = self._parse_route_response(result["text"])
         total_usage = result["usage"]
         transcript_text = None
+        sources = None
 
         if action == "MATCHED":
             transcript_text, nav_usage = self._navigate(messages, payload)
             total_usage = total_usage + nav_usage
+            # Collect source video titles
+            sources = []
+            for vid in payload:
+                entry = self._get_entry(vid)
+                if entry:
+                    sources.append(entry["title"])
 
-        return action, payload, transcript_text, total_usage
+        return action, payload, transcript_text, sources, total_usage
 
     def _call_disambiguate(self, video_ids: list[str], user_summary: str = "", onboarding: dict | None = None) -> tuple[str, LLMUsage]:
         system = self._build_memory_prefix(user_summary, onboarding) + DISAMBIGUATE_SYSTEM.format(candidates=self._format_candidates(video_ids))
@@ -606,7 +614,7 @@ This is a key coaching moment.
         user_content = self._build_user_content(user_message, images)
         messages = list(history) + [{"role": "user", "content": user_content}]
 
-        action, payload, transcript_text, total_usage = self._call_route(messages, user_summary, onboarding)
+        action, payload, transcript_text, sources, total_usage = self._call_route(messages, user_summary, onboarding)
 
         proposed_action = None
         estimated_minutes = None
@@ -626,5 +634,5 @@ This is a key coaching moment.
         return CoachResponse(
             reply=reply, history=updated_history, action=action,
             proposed_action=proposed_action, estimated_minutes=estimated_minutes,
-            usage=total_usage,
+            usage=total_usage, sources=sources,
         )

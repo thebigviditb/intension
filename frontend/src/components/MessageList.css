@@ -131,3 +131,49 @@
     color: var(--accent);
     font-weight: 600;
 }
+
+/* Source button */
+
+.source-wrap {
+    margin-top: 0.35rem;
+}
+
+.source-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    background: none;
+    border: none;
+    color: var(--text-faint);
+    font-size: 0.72rem;
+    cursor: pointer;
+    padding: 0.2rem 0;
+}
+
+.source-btn:hover {
+    color: var(--text-muted);
+}
+
+.source-btn svg {
+    stroke: currentColor;
+    fill: none;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    transition: transform 0.15s;
+}
+
+.source-btn svg.rotated {
+    transform: rotate(90deg);
+}
+
+.source-list {
+    margin-top: 0.25rem;
+    padding-left: 0.25rem;
+}
+
+.source-item {
+    font-size: 0.72rem;
+    color: var(--text-faint);
+    padding: 0.15rem 0;
+}

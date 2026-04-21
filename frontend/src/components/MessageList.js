@@ -29,6 +29,9 @@ export default function MessageList({ messages, busy, onAcceptAction }) {
                             </div>
                         )}
                     </div>
+                    {msg.sources && msg.sources.length > 0 && (
+                        <SourceButton sources={msg.sources} />
+                    )}
                     {msg.proposedAction && (
                         <ActionCard
                             text={msg.proposedAction}
@@ -76,6 +79,26 @@ function ActionCard({ text, estimatedMinutes, onAccept }) {
                 <button className="action-card-btn" onClick={handleAccept}>
                     Accept challenge
                 </button>
+            )}
+        </div>
+    );
+}
+
+function SourceButton({ sources }) {
+    const [expanded, setExpanded] = useState(false);
+
+    return (
+        <div className="source-wrap">
+            <button className="source-btn" onClick={() => setExpanded(!expanded)}>
+                <svg viewBox="0 0 24 24" width="12" height="12" className={expanded ? 'rotated' : ''}><path d="M9 18l6-6-6-6" /></svg>
+                {sources.length === 1 ? '1 source' : `${sources.length} sources`}
+            </button>
+            {expanded && (
+                <div className="source-list">
+                    {sources.map((s, i) => (
+                        <div key={i} className="source-item">{s}</div>
+                    ))}
+                </div>
             )}
         </div>
     );

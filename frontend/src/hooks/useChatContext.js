@@ -63,6 +63,9 @@ export function ChatProvider({ children }) {
                     assistantMsg.proposedAction = data.proposed_action;
                     assistantMsg.estimatedMinutes = data.estimated_minutes || null;
                 }
+                if (data.sources && data.sources.length > 0) {
+                    assistantMsg.sources = data.sources;
+                }
                 setMessages(prev => [...prev, assistantMsg]);
             }
         } catch (err) {
