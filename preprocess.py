@@ -452,4 +452,9 @@ def _backfill_tocs(index: list[dict], claude_client=None):
 
 
 if __name__ == "__main__":
-    preprocess()
+    try:
+        preprocess()
+    except Exception as e:
+        print(f"\nError: {e}")
+        print_cost_summary()
+        raise
