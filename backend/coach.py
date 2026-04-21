@@ -81,14 +81,15 @@ RULES:
 {transcripts}"""
 
 
-NAVIGATE_SYSTEM = """You are selecting the most relevant sections of coaching video transcripts to answer a user's question.
+NAVIGATE_SYSTEM = """You are selecting the most relevant transcript sections to answer a user's question.
 
-You will receive section summaries from one or more videos. Select the sections most relevant to the user's situation. Choose a maximum of 3 sections total across all videos.
+You will receive section and subsection summaries from one or more videos. Select the most relevant pieces. Maximum 3 selections total.
 
-Return ONLY a JSON array of objects, each with "video_id" and "section_id":
-[{{"video_id": "abc123", "section_id": "section-slug"}}]
+If a section has subsections, prefer selecting a specific subsection over the whole section.
+If a section has no subsections, select the section itself.
 
-If fewer than 3 sections are relevant, return fewer. Pick only what directly applies.
+Return ONLY a JSON array of objects with "video_id" and "id" (the section_id or subsection_id):
+[{{"video_id": "abc123", "id": "section-or-subsection-slug"}}]
 
 --- AVAILABLE SECTIONS ---
 {sections}"""
@@ -317,7 +318,7 @@ class Coach:
         return transcript[char_start:char_end]
 
     def _format_sections_for_nav(self, video_ids: list[str]) -> str:
-        """Format section summaries for the Navigate step."""
+        """Format section and subsection summaries for the Navigate step."""
         lines = []
         for vid in video_ids:
             entry = self._get_entry(vid)
@@ -331,12 +332,28 @@ class Coach:
                 stype = f" [{s.get('type', 'instruction')}]" if s.get("type") else ""
                 lines.append(f"  - {s['section_id']}: {s['title']}{stype}")
                 lines.append(f"    {s['summary']}")
+                for sub in s.get("subsections", []):
+                    lines.append(f"    - {sub['subsection_id']}: {sub['title']}")
+                    lines.append(f"      {sub['summary']}")
             lines.append("")
         return "\n".join(lines)
 
     def _has_sections(self, video_id: str) -> bool:
         entry = self._get_entry(video_id)
         return bool(entry and entry.get("sections"))
+
+    def _find_section_by_id(self, video_id: str, section_or_sub_id: str) -> tuple[str, int, int] | None:
+        """Find a section or subsection by ID. Returns (title, char_start, char_end) or None."""
+        sections = self._get_sections(video_id)
+        if not sections:
+            return None
+        for s in sections:
+            if s["section_id"] == section_or_sub_id:
+                return s["title"], s["char_start"], s["char_end"]
+            for sub in s.get("subsections", []):
+                if sub["subsection_id"] == section_or_sub_id:
+                    return sub["title"], sub["char_start"], sub["char_end"]
+        return None
 
     def _format_transcripts(self, video_ids: list[str]) -> str:
         """Load full transcripts for unsectioned videos. Used as fallback."""
@@ -413,7 +430,11 @@ This is a key coaching moment.
 
         return "\n".join(parts)
 
-    def _call_route(self, messages: list[dict], user_summary: str = "", onboarding: dict | None = None) -> tuple[Action, list[str], LLMUsage]:
+    def _call_route(self, messages: list[dict], user_summary: str = "", onboarding: dict | None = None) -> tuple[Action, list[str], str | None, LLMUsage]:
+        """
+        Route + Navigate combined. Returns (action, payload, transcript_text, usage).
+        transcript_text is populated only for MATCHED (pre-loaded via Navigate).
+        """
         system = self._build_memory_prefix(user_summary, onboarding) + ROUTE_SYSTEM.format(index=self._format_index())
         result = _call_llm(
             self.client,
@@ -422,7 +443,14 @@ This is a key coaching moment.
             max_tokens=256,
         )
         action, payload = self._parse_route_response(result["text"])
-        return action, payload, result["usage"]
+        total_usage = result["usage"]
+        transcript_text = None
+
+        if action == "MATCHED":
+            transcript_text, nav_usage = self._navigate(messages, payload)
+            total_usage = total_usage + nav_usage
+
+        return action, payload, transcript_text, total_usage
 
     def _call_disambiguate(self, video_ids: list[str], user_summary: str = "", onboarding: dict | None = None) -> tuple[str, LLMUsage]:
         system = self._build_memory_prefix(user_summary, onboarding) + DISAMBIGUATE_SYSTEM.format(candidates=self._format_candidates(video_ids))
@@ -434,13 +462,11 @@ This is a key coaching moment.
         )
         return result["text"].strip(), result["usage"]
 
-    def _call_navigate(self, messages: list[dict], video_ids: list[str]) -> tuple[list[dict], LLMUsage]:
+    def _navigate(self, messages: list[dict], video_ids: list[str]) -> tuple[str, LLMUsage]:
         """
-        Navigate step: select relevant sections from matched videos.
-        Returns (chunks, usage) where chunks is a list of
-        {"video_id": str, "section_id": str, "title": str, "text": str}
+        For matched videos, select relevant sections/subsections and return formatted transcript text.
+        Returns (transcript_text, usage).
         """
-        # Separate sectioned and unsectioned videos
         sectioned = [vid for vid in video_ids if self._has_sections(vid)]
         unsectioned = [vid for vid in video_ids if not self._has_sections(vid)]
 
@@ -452,17 +478,11 @@ This is a key coaching moment.
             entry = self._get_entry(vid)
             if entry:
                 transcript = self._load_transcript(entry["transcript_file"])
-                chunks.append({
-                    "video_id": vid,
-                    "section_id": "full",
-                    "title": entry["title"],
-                    "text": transcript,
-                })
+                chunks.append({"title": entry["title"], "text": transcript})
 
-        # For sectioned videos, ask Claude to pick the best sections
+        # For sectioned videos, ask Claude to pick the best sections/subsections
         if sectioned:
             sections_text = self._format_sections_for_nav(sectioned)
-            # Build a concise version of the user's question from the last message
             user_question = ""
             for m in reversed(messages):
                 if m.get("role") == "user":
@@ -484,7 +504,6 @@ This is a key coaching moment.
             )
             total_usage = result["usage"]
 
-            # Parse selected sections
             raw = result["text"].strip()
             if raw.startswith("```"):
                 raw = raw.split("\n", 1)[1] if "\n" in raw else raw[3:]
@@ -497,37 +516,29 @@ This is a key coaching moment.
                 if isinstance(selected, list):
                     for sel in selected[:3]:
                         vid = sel.get("video_id")
-                        sid = sel.get("section_id")
+                        sid = sel.get("id")
                         if not vid or not sid:
                             continue
-                        sections = self._get_sections(vid)
-                        if not sections:
+                        found = self._find_section_by_id(vid, sid)
+                        if not found:
                             continue
-                        for s in sections:
-                            if s["section_id"] == sid:
-                                text = self._get_transcript_chunk(vid, s["char_start"], s["char_end"])
-                                entry = self._get_entry(vid)
-                                chunks.append({
-                                    "video_id": vid,
-                                    "section_id": sid,
-                                    "title": f"{entry['title']} - {s['title']}" if entry else s["title"],
-                                    "text": text,
-                                })
-                                break
+                        title, char_start, char_end = found
+                        text = self._get_transcript_chunk(vid, char_start, char_end)
+                        entry = self._get_entry(vid)
+                        chunks.append({
+                            "title": f"{entry['title']} - {title}" if entry else title,
+                            "text": text,
+                        })
             except json.JSONDecodeError:
-                # Fallback: load full transcripts for sectioned videos too
+                # Fallback: load full transcripts
                 for vid in sectioned:
                     entry = self._get_entry(vid)
                     if entry:
                         transcript = self._load_transcript(entry["transcript_file"])
-                        chunks.append({
-                            "video_id": vid,
-                            "section_id": "full",
-                            "title": entry["title"],
-                            "text": transcript,
-                        })
+                        chunks.append({"title": entry["title"], "text": transcript})
 
-        return chunks, total_usage
+        transcript_text = self._format_chunks(chunks) if chunks else self._format_transcripts(video_ids)
+        return transcript_text, total_usage
 
     def _call_respond(self, messages: list[dict], transcript_text: str, user_summary: str = "", onboarding: dict | None = None) -> dict:
         """Returns {"text": str, "proposed_action": str|None, "estimated_minutes": int|None, "usage": LLMUsage}."""
@@ -595,8 +606,7 @@ This is a key coaching moment.
         user_content = self._build_user_content(user_message, images)
         messages = list(history) + [{"role": "user", "content": user_content}]
 
-        action, payload, route_usage = self._call_route(messages, user_summary, onboarding)
-        total_usage = route_usage
+        action, payload, transcript_text, total_usage = self._call_route(messages, user_summary, onboarding)
 
         proposed_action = None
         estimated_minutes = None
@@ -606,13 +616,6 @@ This is a key coaching moment.
             reply, disamb_usage = self._call_disambiguate(payload, user_summary, onboarding)
             total_usage = total_usage + disamb_usage
         else:  # MATCHED
-            # Navigate: select relevant sections or load full transcripts
-            chunks, nav_usage = self._call_navigate(messages, payload)
-            total_usage = total_usage + nav_usage
-
-            # Format chunks for Respond
-            transcript_text = self._format_chunks(chunks) if chunks else self._format_transcripts(payload)
-
             respond_result = self._call_respond(messages, transcript_text, user_summary, onboarding)
             reply = respond_result["text"]
             proposed_action = respond_result["proposed_action"]
