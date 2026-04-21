@@ -86,6 +86,28 @@ def extract_video_id(url: str) -> str | None:
     return match.group(1) if match else None
 
 
+def get_video_duration(url: str) -> float:
+    """Get video duration in minutes via yt-dlp."""
+    try:
+        result = subprocess.run(
+            ["yt-dlp", "--get-duration", url],
+            capture_output=True, text=True, check=True,
+        )
+        raw = result.stdout.strip()
+        # Format is H:MM:SS or MM:SS or SS
+        parts = raw.split(":")
+        parts = [int(p) for p in parts]
+        if len(parts) == 3:
+            return parts[0] * 60 + parts[1] + parts[2] / 60
+        elif len(parts) == 2:
+            return parts[0] + parts[1] / 60
+        else:
+            return parts[0] / 60
+    except Exception as e:
+        print(f"  Warning: Could not get duration: {e}")
+        return 0
+
+
 def get_video_title(url: str) -> str:
     result = subprocess.run(
         ["yt-dlp", "--get-title", url],
@@ -190,6 +212,89 @@ def generate_toc(title: str, transcript: str, client) -> list[dict] | None:
         return None
 
 
+SUBSECTION_PROMPT = """You are splitting a long section of a Todd Valentine coaching video into subsections.
+
+This section is titled "{section_title}" and covers: {section_summary}
+
+Split it into subsections following natural topic transitions. Each subsection should be at least {min_chars} characters.
+
+Return a JSON array. For each subsection:
+- subsection_id: a short unique slug (prefix with the parent section id: "{parent_id}_")
+- title: short descriptive title (5-8 words)
+- summary: two sentences describing what is covered
+- char_start: character offset relative to the START OF THE FULL TRANSCRIPT (the offsets you see below are absolute)
+- char_end: character offset relative to the START OF THE FULL TRANSCRIPT
+
+Cover the entire chunk with no gaps. The first subsection's char_start must be {chunk_start} and the last subsection's char_end must be {chunk_end}.
+
+Return ONLY the JSON array, no other text.
+
+SECTION TRANSCRIPT (chars {chunk_start}-{chunk_end}):
+{chunk_text}"""
+
+MIN_SUBSECTION_MINUTES = 5
+
+
+def generate_subsections(section: dict, transcript: str, chars_per_minute: float, client) -> list[dict] | None:
+    """Split a long section into subsections. Returns None if not needed."""
+    section_chars = section["char_end"] - section["char_start"]
+    section_minutes = section_chars / chars_per_minute if chars_per_minute > 0 else 0
+
+    if section_minutes <= 20:
+        return None
+
+    min_chars = int(MIN_SUBSECTION_MINUTES * chars_per_minute)
+    chunk_text = transcript[section["char_start"]:section["char_end"]]
+
+    print(f"    Splitting section '{section['section_id']}' ({section_minutes:.0f} min) into subsections...")
+    raw = call_bedrock(client, SUBSECTION_PROMPT.format(
+        section_title=section["title"],
+        section_summary=section["summary"],
+        parent_id=section["section_id"],
+        min_chars=min_chars,
+        chunk_start=section["char_start"],
+        chunk_end=section["char_end"],
+        chunk_text=chunk_text,
+    ), max_tokens=4096).strip()
+
+    if raw.startswith("```"):
+        raw = raw.split("\n", 1)[1] if "\n" in raw else raw[3:]
+    if raw.endswith("```"):
+        raw = raw[:-3]
+    raw = raw.strip()
+
+    try:
+        subsections = json.loads(raw)
+        if not isinstance(subsections, list) or len(subsections) == 0:
+            print(f"    Warning: Subsection generation returned invalid structure")
+            return None
+        for s in subsections:
+            if not all(k in s for k in ("subsection_id", "title", "summary", "char_start", "char_end")):
+                print(f"    Warning: Subsection missing required fields: {s.get('subsection_id', '?')}")
+                return None
+            s["char_start"] = int(s["char_start"])
+            s["char_end"] = int(s["char_end"])
+        print(f"    Generated {len(subsections)} subsections")
+        return subsections
+    except json.JSONDecodeError as e:
+        print(f"    Warning: Subsection JSON parse error: {e}")
+        return None
+
+
+def split_long_sections(sections: list[dict], transcript: str, total_duration_minutes: float, client):
+    """Check each section and generate subsections for any that exceed 20 minutes."""
+    if total_duration_minutes <= 0:
+        return
+    chars_per_minute = len(transcript) / total_duration_minutes
+
+    for section in sections:
+        if "subsections" in section:
+            continue
+        subsections = generate_subsections(section, transcript, chars_per_minute, client)
+        if subsections:
+            section["subsections"] = subsections
+
+
 def generate_description(title: str, transcript: str, client) -> str:
     print(f"  Generating index description...")
     return call_bedrock(client, INDEX_PROMPT.format(title=title, transcript=transcript), max_tokens=512)
@@ -247,6 +352,7 @@ def preprocess():
         # Step 1: Download
         print("  Step 1: Downloading audio...")
         title = get_video_title(url)
+        duration = get_video_duration(url)
         audio_path = download_audio(url, video_id, title)
 
         # Step 2: Transcribe
@@ -267,6 +373,9 @@ def preprocess():
             toc = generate_toc(title, transcript, claude_client)
             if toc:
                 entry["sections"] = toc
+                # Step 5: Split long sections into subsections
+                if duration > 0:
+                    split_long_sections(toc, transcript, duration, claude_client)
             index.append(entry)
         else:
             print("  Step 3: Skipping index (already indexed)")
@@ -280,30 +389,42 @@ def preprocess():
 
 
 def _backfill_tocs(index: list[dict], claude_client=None):
-    """Generate TOC for existing indexed videos that don't have sections yet."""
+    """Generate TOC and subsections for existing indexed videos that need them."""
     if claude_client is None:
         claude_client = boto3.client("bedrock-runtime")
 
     updated = 0
     for entry in index:
-        if "sections" in entry:
-            continue
         transcript_path = f"{TRANSCRIPT_DIR}/{entry['transcript_file']}"
         if not os.path.exists(transcript_path):
             continue
         with open(transcript_path) as f:
             transcript = f.read()
-        if len(transcript) < TOC_CHAR_THRESHOLD:
-            continue
 
-        toc = generate_toc(entry["title"], transcript, claude_client)
-        if toc:
-            entry["sections"] = toc
-            updated += 1
+        # Generate TOC if missing
+        if "sections" not in entry:
+            if len(transcript) < TOC_CHAR_THRESHOLD:
+                continue
+            toc = generate_toc(entry["title"], transcript, claude_client)
+            if toc:
+                entry["sections"] = toc
+                updated += 1
+
+        # Generate subsections for long sections that don't have them
+        if "sections" in entry:
+            # Estimate duration from transcript length (~750 chars/min for Whisper base)
+            estimated_duration = len(transcript) / 750
+            needs_subsections = any(
+                "subsections" not in s and (s["char_end"] - s["char_start"]) / (len(transcript) / max(estimated_duration, 1)) > 20
+                for s in entry["sections"]
+            )
+            if needs_subsections:
+                split_long_sections(entry["sections"], transcript, estimated_duration, claude_client)
+                updated += 1
 
     if updated:
         save_index(index)
-        print(f"\nGenerated TOC for {updated} video(s).")
+        print(f"\nUpdated TOC/subsections for {updated} video(s).")
 
 
 if __name__ == "__main__":
