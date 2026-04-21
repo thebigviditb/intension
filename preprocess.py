@@ -13,8 +13,10 @@ import os
 import re
 import subprocess
 
-import anthropic
+import boto3
 import whisper
+
+BEDROCK_MODEL = "global.anthropic.claude-sonnet-4-20250514-v1:0"
 
 URLS_FILE = "urls.txt"
 DATA_DIR = "data"
@@ -114,6 +116,23 @@ def download_audio(url: str, video_id: str, title: str) -> str:
     return output_path
 
 
+def call_bedrock(client, prompt: str, max_tokens: int = 4096) -> str:
+    """Call Claude via Bedrock and return the text response."""
+    body = json.dumps({
+        "anthropic_version": "bedrock-2023-05-31",
+        "max_tokens": max_tokens,
+        "messages": [{"role": "user", "content": prompt}],
+    })
+    response = client.invoke_model(
+        modelId=BEDROCK_MODEL,
+        contentType="application/json",
+        accept="application/json",
+        body=body,
+    )
+    result = json.loads(response["body"].read())
+    return result["content"][0]["text"]
+
+
 def transcribe_audio(audio_path: str, video_id: str, model) -> str:
     os.makedirs(TRANSCRIPT_DIR, exist_ok=True)
     transcript_path = f"{TRANSCRIPT_DIR}/{video_id}.txt"
@@ -132,24 +151,17 @@ def transcribe_audio(audio_path: str, video_id: str, model) -> str:
     return text
 
 
-def generate_toc(title: str, transcript: str, client: anthropic.Anthropic) -> list[dict] | None:
+def generate_toc(title: str, transcript: str, client) -> list[dict] | None:
     """Generate a table of contents for long transcripts. Returns None if too short."""
     if len(transcript) < TOC_CHAR_THRESHOLD:
         return None
 
     print(f"  Generating table of contents ({len(transcript):,} chars)...")
-    message = client.messages.create(
-        model="claude-sonnet-4-20250514",
-        max_tokens=4096,
-        messages=[
-            {"role": "user", "content": TOC_PROMPT.format(
-                title=title,
-                length=len(transcript),
-                transcript=transcript,
-            )}
-        ],
-    )
-    raw = message.content[0].text.strip()
+    raw = call_bedrock(client, TOC_PROMPT.format(
+        title=title,
+        length=len(transcript),
+        transcript=transcript,
+    ), max_tokens=4096).strip()
     # Strip markdown code fences if present
     if raw.startswith("```"):
         raw = raw.split("\n", 1)[1] if "\n" in raw else raw[3:]
@@ -178,16 +190,9 @@ def generate_toc(title: str, transcript: str, client: anthropic.Anthropic) -> li
         return None
 
 
-def generate_description(title: str, transcript: str, client: anthropic.Anthropic) -> str:
+def generate_description(title: str, transcript: str, client) -> str:
     print(f"  Generating index description...")
-    message = client.messages.create(
-        model="claude-sonnet-4-20250514",
-        max_tokens=512,
-        messages=[
-            {"role": "user", "content": INDEX_PROMPT.format(title=title, transcript=transcript)}
-        ],
-    )
-    return message.content[0].text
+    return call_bedrock(client, INDEX_PROMPT.format(title=title, transcript=transcript), max_tokens=512)
 
 
 def preprocess():
@@ -234,7 +239,7 @@ def preprocess():
     # Load models once
     print(f"Loading Whisper '{WHISPER_MODEL}' model...")
     whisper_model = whisper.load_model(WHISPER_MODEL)
-    claude_client = anthropic.Anthropic()
+    claude_client = boto3.client("bedrock-runtime")
 
     for url, video_id in new_urls:
         print(f"\n--- {video_id} ---")
@@ -274,7 +279,7 @@ def preprocess():
 def generate_tocs_for_existing():
     """Generate TOC for existing indexed videos that don't have sections yet."""
     index = load_index()
-    claude_client = anthropic.Anthropic()
+    claude_client = boto3.client("bedrock-runtime")
     updated = 0
 
     for entry in index:
