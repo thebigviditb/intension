@@ -24,6 +24,31 @@ INDEX_FILE = f"{DATA_DIR}/index.json"
 
 WHISPER_MODEL = "base"  # Options: tiny, base, small, medium, large
 
+TOC_CHAR_THRESHOLD = 15000  # ~20 minutes of transcript
+
+TOC_PROMPT = """You are generating a table of contents for a Todd Valentine dating coaching video transcript.
+
+Read the transcript and identify natural topic shifts in his teaching. Return a JSON array of sections.
+
+For each section:
+- section_id: a short unique slug (e.g. "opener-breakdown", "frame-control-explained")
+- title: short descriptive title (5-8 words)
+- summary: two sentences describing what is covered
+- char_start: character offset where this section begins in the transcript
+- char_end: character offset where this section ends
+- type: "instruction" for teaching/commentary, "infield" for raw interaction/demonstration
+
+Sections should follow conceptual transitions, not fixed sizes. A section can be 500 or 5000 characters depending on the topic.
+
+Cover the ENTIRE transcript with no gaps between sections. The first section's char_start must be 0 and the last section's char_end must equal the transcript length.
+
+Return ONLY the JSON array, no other text.
+
+TITLE: {title}
+TRANSCRIPT LENGTH: {length} characters
+TRANSCRIPT:
+{transcript}"""
+
 INDEX_PROMPT = """You are indexing a Todd Valentine dating coaching video for a retrieval system.
 
 Write a 2-3 sentence description that captures:
@@ -107,6 +132,52 @@ def transcribe_audio(audio_path: str, video_id: str, model) -> str:
     return text
 
 
+def generate_toc(title: str, transcript: str, client: anthropic.Anthropic) -> list[dict] | None:
+    """Generate a table of contents for long transcripts. Returns None if too short."""
+    if len(transcript) < TOC_CHAR_THRESHOLD:
+        return None
+
+    print(f"  Generating table of contents ({len(transcript):,} chars)...")
+    message = client.messages.create(
+        model="claude-sonnet-4-20250514",
+        max_tokens=4096,
+        messages=[
+            {"role": "user", "content": TOC_PROMPT.format(
+                title=title,
+                length=len(transcript),
+                transcript=transcript,
+            )}
+        ],
+    )
+    raw = message.content[0].text.strip()
+    # Strip markdown code fences if present
+    if raw.startswith("```"):
+        raw = raw.split("\n", 1)[1] if "\n" in raw else raw[3:]
+    if raw.endswith("```"):
+        raw = raw[:-3]
+    raw = raw.strip()
+
+    try:
+        sections = json.loads(raw)
+        if not isinstance(sections, list) or len(sections) == 0:
+            print(f"  Warning: TOC generation returned invalid structure")
+            return None
+        # Validate sections
+        for s in sections:
+            if not all(k in s for k in ("section_id", "title", "summary", "char_start", "char_end")):
+                print(f"  Warning: Section missing required fields: {s.get('section_id', '?')}")
+                return None
+            s["char_start"] = int(s["char_start"])
+            s["char_end"] = int(s["char_end"])
+            if "type" not in s:
+                s["type"] = "instruction"
+        print(f"  Generated {len(sections)} sections")
+        return sections
+    except json.JSONDecodeError as e:
+        print(f"  Warning: TOC JSON parse error: {e}")
+        return None
+
+
 def generate_description(title: str, transcript: str, client: anthropic.Anthropic) -> str:
     print(f"  Generating index description...")
     message = client.messages.create(
@@ -181,12 +252,17 @@ def preprocess():
         if video_id not in indexed_ids:
             print("  Step 3: Indexing...")
             description = generate_description(title, transcript, claude_client)
-            index.append({
+            entry = {
                 "video_id": video_id,
                 "title": title,
                 "description": description,
                 "transcript_file": f"{video_id}.txt",
-            })
+            }
+            # Step 4: Generate TOC for long videos
+            toc = generate_toc(title, transcript, claude_client)
+            if toc:
+                entry["sections"] = toc
+            index.append(entry)
         else:
             print("  Step 3: Skipping index (already indexed)")
         save_index(index)
@@ -195,5 +271,41 @@ def preprocess():
     print(f"\nAll done. {len(new_urls)} video(s) processed. Index saved to {INDEX_FILE}")
 
 
+def generate_tocs_for_existing():
+    """Generate TOC for existing indexed videos that don't have sections yet."""
+    index = load_index()
+    claude_client = anthropic.Anthropic()
+    updated = 0
+
+    for entry in index:
+        if "sections" in entry:
+            print(f"Skipping {entry['video_id']} (already has TOC)")
+            continue
+        transcript_path = f"{TRANSCRIPT_DIR}/{entry['transcript_file']}"
+        if not os.path.exists(transcript_path):
+            print(f"Skipping {entry['video_id']} (transcript missing)")
+            continue
+        with open(transcript_path) as f:
+            transcript = f.read()
+        if len(transcript) < TOC_CHAR_THRESHOLD:
+            print(f"Skipping {entry['video_id']} (too short: {len(transcript):,} chars)")
+            continue
+
+        toc = generate_toc(entry["title"], transcript, claude_client)
+        if toc:
+            entry["sections"] = toc
+            updated += 1
+
+    if updated:
+        save_index(index)
+        print(f"\nUpdated {updated} video(s) with TOC.")
+    else:
+        print("No videos needed TOC generation.")
+
+
 if __name__ == "__main__":
-    preprocess()
+    import sys
+    if len(sys.argv) > 1 and sys.argv[1] == "--generate-tocs":
+        generate_tocs_for_existing()
+    else:
+        preprocess()

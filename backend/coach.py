@@ -81,6 +81,19 @@ RULES:
 {transcripts}"""
 
 
+NAVIGATE_SYSTEM = """You are selecting the most relevant sections of coaching video transcripts to answer a user's question.
+
+You will receive section summaries from one or more videos. Select the sections most relevant to the user's situation. Choose a maximum of 3 sections total across all videos.
+
+Return ONLY a JSON array of objects, each with "video_id" and "section_id":
+[{{"video_id": "abc123", "section_id": "section-slug"}}]
+
+If fewer than 3 sections are relevant, return fewer. Pick only what directly applies.
+
+--- AVAILABLE SECTIONS ---
+{sections}"""
+
+
 Action = Literal["NEED_MORE_INFO", "DISAMBIGUATE", "MATCHED"]
 
 
@@ -282,13 +295,66 @@ class Coach:
                 lines.append("")
         return "\n".join(lines)
 
+    def _get_entry(self, video_id: str) -> dict | None:
+        for entry in self.index:
+            if entry["video_id"] == video_id:
+                return entry
+        return None
+
+    def _get_sections(self, video_id: str) -> list[dict] | None:
+        """Get the sections array for a video, or None if unsectioned."""
+        entry = self._get_entry(video_id)
+        if not entry:
+            return None
+        return entry.get("sections")
+
+    def _get_transcript_chunk(self, video_id: str, char_start: int, char_end: int) -> str:
+        """Read a substring of a video's transcript."""
+        entry = self._get_entry(video_id)
+        if not entry:
+            return ""
+        transcript = self._load_transcript(entry["transcript_file"])
+        return transcript[char_start:char_end]
+
+    def _format_sections_for_nav(self, video_ids: list[str]) -> str:
+        """Format section summaries for the Navigate step."""
+        lines = []
+        for vid in video_ids:
+            entry = self._get_entry(vid)
+            if not entry:
+                continue
+            sections = entry.get("sections")
+            if not sections:
+                continue
+            lines.append(f"VIDEO: {entry['title']} (video_id: {vid})")
+            for s in sections:
+                stype = f" [{s.get('type', 'instruction')}]" if s.get("type") else ""
+                lines.append(f"  - {s['section_id']}: {s['title']}{stype}")
+                lines.append(f"    {s['summary']}")
+            lines.append("")
+        return "\n".join(lines)
+
+    def _has_sections(self, video_id: str) -> bool:
+        entry = self._get_entry(video_id)
+        return bool(entry and entry.get("sections"))
+
     def _format_transcripts(self, video_ids: list[str]) -> str:
-        sections = []
+        """Load full transcripts for unsectioned videos. Used as fallback."""
+        parts = []
         for entry in self.index:
             if entry["video_id"] in video_ids:
                 transcript = self._load_transcript(entry["transcript_file"])
-                sections.append(f"## {entry['title']}\n\n{transcript}")
-        return "\n\n---\n\n".join(sections)
+                parts.append(f"## {entry['title']}\n\n{transcript}")
+        return "\n\n---\n\n".join(parts)
+
+    def _format_chunks(self, chunks: list[dict]) -> str:
+        """Format retrieved chunks for the Respond step.
+        chunks: [{"video_id": str, "section_id": str, "title": str, "text": str}]
+        """
+        parts = []
+        for c in chunks:
+            parts.append(f"## {c.get('title', 'Untitled')}\n\n{c['text']}")
+        return "\n\n---\n\n".join(parts)
 
     # ---------- LLM calls ----------
 
@@ -368,9 +434,104 @@ This is a key coaching moment.
         )
         return result["text"].strip(), result["usage"]
 
-    def _call_respond(self, messages: list[dict], video_ids: list[str], user_summary: str = "", onboarding: dict | None = None) -> dict:
+    def _call_navigate(self, messages: list[dict], video_ids: list[str]) -> tuple[list[dict], LLMUsage]:
+        """
+        Navigate step: select relevant sections from matched videos.
+        Returns (chunks, usage) where chunks is a list of
+        {"video_id": str, "section_id": str, "title": str, "text": str}
+        """
+        # Separate sectioned and unsectioned videos
+        sectioned = [vid for vid in video_ids if self._has_sections(vid)]
+        unsectioned = [vid for vid in video_ids if not self._has_sections(vid)]
+
+        chunks = []
+        total_usage = LLMUsage()
+
+        # Load full transcripts for unsectioned videos
+        for vid in unsectioned:
+            entry = self._get_entry(vid)
+            if entry:
+                transcript = self._load_transcript(entry["transcript_file"])
+                chunks.append({
+                    "video_id": vid,
+                    "section_id": "full",
+                    "title": entry["title"],
+                    "text": transcript,
+                })
+
+        # For sectioned videos, ask Claude to pick the best sections
+        if sectioned:
+            sections_text = self._format_sections_for_nav(sectioned)
+            # Build a concise version of the user's question from the last message
+            user_question = ""
+            for m in reversed(messages):
+                if m.get("role") == "user":
+                    content = m.get("content", "")
+                    if isinstance(content, str):
+                        user_question = content
+                    elif isinstance(content, list):
+                        for block in content:
+                            if isinstance(block, dict) and block.get("type") == "text":
+                                user_question = block["text"]
+                                break
+                    break
+
+            result = _call_llm(
+                self.client,
+                system=NAVIGATE_SYSTEM.format(sections=sections_text),
+                messages=[{"role": "user", "content": f"User's situation: {user_question}"}],
+                max_tokens=512,
+            )
+            total_usage = result["usage"]
+
+            # Parse selected sections
+            raw = result["text"].strip()
+            if raw.startswith("```"):
+                raw = raw.split("\n", 1)[1] if "\n" in raw else raw[3:]
+            if raw.endswith("```"):
+                raw = raw[:-3]
+            raw = raw.strip()
+
+            try:
+                selected = json.loads(raw)
+                if isinstance(selected, list):
+                    for sel in selected[:3]:
+                        vid = sel.get("video_id")
+                        sid = sel.get("section_id")
+                        if not vid or not sid:
+                            continue
+                        sections = self._get_sections(vid)
+                        if not sections:
+                            continue
+                        for s in sections:
+                            if s["section_id"] == sid:
+                                text = self._get_transcript_chunk(vid, s["char_start"], s["char_end"])
+                                entry = self._get_entry(vid)
+                                chunks.append({
+                                    "video_id": vid,
+                                    "section_id": sid,
+                                    "title": f"{entry['title']} - {s['title']}" if entry else s["title"],
+                                    "text": text,
+                                })
+                                break
+            except json.JSONDecodeError:
+                # Fallback: load full transcripts for sectioned videos too
+                for vid in sectioned:
+                    entry = self._get_entry(vid)
+                    if entry:
+                        transcript = self._load_transcript(entry["transcript_file"])
+                        chunks.append({
+                            "video_id": vid,
+                            "section_id": "full",
+                            "title": entry["title"],
+                            "text": transcript,
+                        })
+
+        return chunks, total_usage
+
+    def _call_respond(self, messages: list[dict], transcript_text: str, user_summary: str = "", onboarding: dict | None = None) -> dict:
         """Returns {"text": str, "proposed_action": str|None, "estimated_minutes": int|None, "usage": LLMUsage}."""
-        system = self._build_memory_prefix(user_summary, onboarding) + RESPOND_SYSTEM.format(transcripts=self._format_transcripts(video_ids))
+        system = self._build_memory_prefix(user_summary, onboarding) + RESPOND_SYSTEM.format(transcripts=transcript_text)
         result = _call_llm(
             self.client,
             system=system,
@@ -445,7 +606,14 @@ This is a key coaching moment.
             reply, disamb_usage = self._call_disambiguate(payload, user_summary, onboarding)
             total_usage = total_usage + disamb_usage
         else:  # MATCHED
-            respond_result = self._call_respond(messages, payload, user_summary, onboarding)
+            # Navigate: select relevant sections or load full transcripts
+            chunks, nav_usage = self._call_navigate(messages, payload)
+            total_usage = total_usage + nav_usage
+
+            # Format chunks for Respond
+            transcript_text = self._format_chunks(chunks) if chunks else self._format_transcripts(payload)
+
+            respond_result = self._call_respond(messages, transcript_text, user_summary, onboarding)
             reply = respond_result["text"]
             proposed_action = respond_result["proposed_action"]
             estimated_minutes = respond_result["estimated_minutes"]
