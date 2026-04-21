@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import './Splash.css';
 
@@ -17,10 +17,49 @@ const CAROUSEL_QUESTIONS = [
     "Why does playing hard to get work?",
 ];
 
+const STATS = [
+    {
+        number: "1 in 4",
+        text: "young men feel lonely every single day",
+        source: "Gallup World Poll, 2024",
+    },
+    {
+        number: "53%",
+        text: "of single men avoid approaching women out of fear of being seen as creepy",
+        source: "YouGov, 2023",
+    },
+    {
+        number: "2%",
+        text: "match rate for men on dating apps. Women get 8x more.",
+        source: "SwipeStats, 7,000+ profiles",
+    },
+];
+
+function useOnScreen(ref, threshold = 0.3) {
+    const [visible, setVisible] = useState(false);
+    useEffect(() => {
+        const el = ref.current;
+        if (!el) return;
+        const observer = new IntersectionObserver(
+            ([entry]) => { if (entry.isIntersecting) setVisible(true); },
+            { threshold }
+        );
+        observer.observe(el);
+        return () => observer.disconnect();
+    }, [ref, threshold]);
+    return visible;
+}
+
 export default function SplashPage() {
     const navigate = useNavigate();
     const [index, setIndex] = useState(0);
     const [fading, setFading] = useState(false);
+    const statRefs = [useRef(null), useRef(null), useRef(null)];
+    const statVisible = [
+        useOnScreen(statRefs[0]),
+        useOnScreen(statRefs[1]),
+        useOnScreen(statRefs[2]),
+    ];
 
     useEffect(() => {
         const interval = setInterval(() => {
@@ -34,14 +73,44 @@ export default function SplashPage() {
     }, []);
 
     return (
-        <div className="splash">
-            <div className="splash-content">
-                <h1 className="splash-title">InTension</h1>
-                <div className="splash-subtitle-area">
-                    <p className={`splash-question ${fading ? 'fade-out' : 'fade-in'}`}>
-                        {CAROUSEL_QUESTIONS[index]}
-                    </p>
+        <div className="splash-page">
+            {/* Screen 1: Hero */}
+            <section className="splash-hero">
+                <div className="splash-content">
+                    <h1 className="splash-title">InTension</h1>
+                    <div className="splash-subtitle-area">
+                        <p className={`splash-question ${fading ? 'fade-out' : 'fade-in'}`}>
+                            {CAROUSEL_QUESTIONS[index]}
+                        </p>
+                    </div>
                 </div>
+            </section>
+
+            {/* Screen 2: Stats */}
+            <section className="splash-stats-section">
+                <h2 className="splash-stats-headline">
+                    Dating is a skill.<br />
+                    InTension meets you where you are.
+                </h2>
+                <div className="splash-stats">
+                    {STATS.map((stat, i) => (
+                        <div
+                            key={i}
+                            ref={statRefs[i]}
+                            className={`splash-stat ${statVisible[i] ? 'visible' : ''}`}
+                            style={{ transitionDelay: `${i * 0.15}s` }}
+                        >
+                            <div className="splash-stat-number">{stat.number}</div>
+                            <div className="splash-stat-text">{stat.text}</div>
+                            <div className="splash-stat-source">{stat.source}</div>
+                        </div>
+                    ))}
+                </div>
+            </section>
+
+            {/* Screen 3: CTA */}
+            <section className="splash-cta-section">
+                <h2 className="splash-cta-headline">If any of this sounds like you, we have solutions.</h2>
                 <div className="splash-ctas">
                     <button className="splash-btn primary" onClick={() => navigate('/auth')}>
                         Get started
@@ -50,7 +119,7 @@ export default function SplashPage() {
                         Sign in
                     </button>
                 </div>
-            </div>
+            </section>
         </div>
     );
 }
