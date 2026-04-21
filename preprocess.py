@@ -275,25 +275,25 @@ def preprocess():
 
     print(f"\nAll done. {len(new_urls)} video(s) processed. Index saved to {INDEX_FILE}")
 
+    # Auto-generate TOC for any indexed videos that are missing it
+    _backfill_tocs(index, claude_client)
 
-def generate_tocs_for_existing():
+
+def _backfill_tocs(index: list[dict], claude_client=None):
     """Generate TOC for existing indexed videos that don't have sections yet."""
-    index = load_index()
-    claude_client = boto3.client("bedrock-runtime")
-    updated = 0
+    if claude_client is None:
+        claude_client = boto3.client("bedrock-runtime")
 
+    updated = 0
     for entry in index:
         if "sections" in entry:
-            print(f"Skipping {entry['video_id']} (already has TOC)")
             continue
         transcript_path = f"{TRANSCRIPT_DIR}/{entry['transcript_file']}"
         if not os.path.exists(transcript_path):
-            print(f"Skipping {entry['video_id']} (transcript missing)")
             continue
         with open(transcript_path) as f:
             transcript = f.read()
         if len(transcript) < TOC_CHAR_THRESHOLD:
-            print(f"Skipping {entry['video_id']} (too short: {len(transcript):,} chars)")
             continue
 
         toc = generate_toc(entry["title"], transcript, claude_client)
@@ -303,14 +303,8 @@ def generate_tocs_for_existing():
 
     if updated:
         save_index(index)
-        print(f"\nUpdated {updated} video(s) with TOC.")
-    else:
-        print("No videos needed TOC generation.")
+        print(f"\nGenerated TOC for {updated} video(s).")
 
 
 if __name__ == "__main__":
-    import sys
-    if len(sys.argv) > 1 and sys.argv[1] == "--generate-tocs":
-        generate_tocs_for_existing()
-    else:
-        preprocess()
+    preprocess()
