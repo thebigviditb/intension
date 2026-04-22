@@ -80,12 +80,7 @@ export default function ActionsPage() {
                                         action={a}
                                         expanded={expandedId === a.action_id}
                                         onToggle={() => toggleExpand(a.action_id)}
-                                        onComplete={async () => {
-                                            const success = await completeAction(a.action_id);
-                                            if (success) {
-                                                navigate('/', { state: { completedAction: a.text } });
-                                            }
-                                        }}
+                                        onComplete={() => completeAction(a.action_id)}
                                         onDelete={() => deleteAction(a.action_id)}
                                     />
                                 ))}
@@ -158,11 +153,6 @@ function ActionItem({ action, expanded, onToggle, onComplete, onDelete }) {
                             {isPending ? 'Pending' : 'Completed'}
                         </span>
                     </div>
-                    {isPending && (
-                        <button className="action-complete-btn" onClick={onComplete}>
-                            Mark complete
-                        </button>
-                    )}
                     <button className="action-delete" onClick={onDelete}>
                         Delete action
                     </button>

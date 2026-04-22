@@ -270,22 +270,6 @@
     color: #a0e8a0;
 }
 
-.action-complete-btn {
-    margin-top: 0.5rem;
-    background: var(--accent);
-    color: var(--bg);
-    border: none;
-    padding: 0.45rem 1rem;
-    border-radius: 6px;
-    font-size: 0.82rem;
-    font-weight: 600;
-    cursor: pointer;
-}
-
-.action-complete-btn:hover {
-    background: var(--accent-hover);
-}
-
 .action-delete {
     margin-top: 0.5rem;
     background: none;

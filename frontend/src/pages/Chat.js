@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { useNavigate, useLocation } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import useAuth from '../hooks/useAuth';
 import useChat from '../hooks/useChatContext';
 import useActions from '../hooks/useActions';
@@ -12,34 +12,17 @@ const API_BASE = (process.env.REACT_APP_API_URL || "https://5xg0tfvwd2.execute-a
 export default function ChatPage() {
     const auth = useAuth();
     const navigate = useNavigate();
-    const location = useLocation();
     const chat = useChat();
     const { createAction } = useActions();
     const scrollRef = useRef(null);
     const inputRef = useRef(null);
-    const [onboarded, setOnboarded] = useState(null);
-    const fieldReportSent = useRef(false);
+    const [onboarded, setOnboarded] = useState(null); // null = loading, true/false
 
     useEffect(() => {
         if (scrollRef.current) {
             scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
         }
     }, [chat.messages, chat.busy]);
-
-    // Auto-send field report opener when redirected from action completion
-    useEffect(() => {
-        const completedAction = location.state?.completedAction;
-        if (completedAction && !fieldReportSent.current && !chat.busy) {
-            fieldReportSent.current = true;
-            chat.reset();
-            // Small delay to let reset clear, then send
-            setTimeout(() => {
-                chat.send(`I just completed my action: "${completedAction}". Here's how it went.`);
-            }, 100);
-            // Clear the navigation state so refresh doesn't re-trigger
-            navigate('/', { replace: true, state: {} });
-        }
-    }, [location.state, chat, navigate]);
 
     // Check onboarding status
     useEffect(() => {
