@@ -284,11 +284,19 @@ def _cors_headers() -> dict[str, str]:
     }
 
 
+class _DecimalEncoder(json.JSONEncoder):
+    def default(self, o):
+        from decimal import Decimal
+        if isinstance(o, Decimal):
+            return int(o) if o == int(o) else float(o)
+        return super().default(o)
+
+
 def _response(status: int, body: dict[str, Any]) -> dict[str, Any]:
     return {
         "statusCode": status,
         "headers": _cors_headers(),
-        "body": json.dumps(body),
+        "body": json.dumps(body, cls=_DecimalEncoder),
     }
 
 
