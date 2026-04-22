@@ -84,6 +84,9 @@ export default function SplashPage() {
                         </p>
                     </div>
                 </div>
+                <div className="splash-scroll-hint">
+                    <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12l7 7 7-7" /></svg>
+                </div>
             </section>
 
             {/* Screen 2: Stats */}

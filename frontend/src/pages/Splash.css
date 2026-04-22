@@ -57,6 +57,27 @@
     opacity: 0;
 }
 
+.splash-scroll-hint {
+    position: absolute;
+    bottom: 2rem;
+    animation: bounce 2s ease infinite;
+}
+
+.splash-scroll-hint svg {
+    width: 24px;
+    height: 24px;
+    stroke: var(--text-faint);
+    fill: none;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+@keyframes bounce {
+    0%, 100% { transform: translateY(0); }
+    50% { transform: translateY(8px); }
+}
+
 /* Screen 2: Stats */
 
 .splash-stats-section {
