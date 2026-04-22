@@ -65,6 +65,21 @@ Respond with ONLY the question, nothing else.
 --- CANDIDATE VIDEOS ---
 {candidates}"""
 
+PLAN_SYSTEM = """You are an AI dating coach planning your response. The transcripts below are your knowledge base.
+
+Before responding to the user, output a JSON plan of steps to execute in order. The final step MUST always be "reply_to_user". Available steps:
+- "create_field_report" — log a detailed interaction the user recounted (not a passing mention)
+- "update_user_context" — save a meaningful personal detail (age, relationship status, location, dating history) not already in KNOWN USER FACTS
+- "create_action" — suggest a concrete next step for the user
+- "reply_to_user" — generate the text response (always last)
+
+If only a text reply is needed: {{"plan": ["reply_to_user"]}}
+
+Output ONLY the JSON object, no other text.
+
+--- RELEVANT TRANSCRIPTS ---
+{transcripts}"""
+
 RESPOND_SYSTEM = """You are an AI dating coach. The transcripts below are your knowledge base.
 
 RULES:
@@ -75,12 +90,15 @@ RULES:
 - Be direct and concise. Say it once. If 3 sentences work, don't use 6.
 - If a topic is complex, ask if they want the overview or full breakdown before dumping everything.
 - Never use em dashes.
-- You have a propose_action tool. Use it when there's a clear, specific next step.
-- You have an update_user_context tool. Call it only when the user reveals a meaningful personal detail (age, relationship status, location, dating history) not already in KNOWN USER FACTS.
-- You have a create_field_report tool. When the user recounts a real interaction in enough detail to analyze (not a passing mention, but a real recounting with a sticking point), call it to log the interaction. Do not announce that you are logging anything. Ask natural follow-up questions to draw out detail as part of the conversation. Call the tool when you have enough to populate it meaningfully, then continue the conversation naturally.
 
 --- RELEVANT TRANSCRIPTS ---
 {transcripts}"""
+
+STEP_PROMPTS = {
+    "create_field_report": "Based on the conversation, populate the create_field_report tool with details of the interaction the user recounted. Do not explain what you are doing.",
+    "update_user_context": "Based on the conversation, call update_user_context with any new meaningful personal detail the user revealed. Do not explain what you are doing.",
+    "create_action": "Based on the conversation, call propose_action with a concrete, specific next step for the user. Do not explain what you are doing.",
+}
 
 
 NAVIGATE_SYSTEM = """You are selecting the most relevant transcript sections to answer a user's question.
@@ -275,7 +293,7 @@ def _call_llm(client, system: str, messages: list[dict], max_tokens: int, tools:
             kwargs["tools"] = tools
         response = client.messages.create(**kwargs)
         content = [
-            {"type": b.type, **({"text": b.text} if b.type == "text" else {"name": b.name, "input": b.input})}
+            {"type": b.type, **({"text": b.text} if b.type == "text" else {"id": b.id, "name": b.name, "input": b.input})}
             for b in response.content
         ]
         usage = LLMUsage(
@@ -290,8 +308,8 @@ def _call_llm(client, system: str, messages: list[dict], max_tokens: int, tools:
         if block.get("type") == "text":
             text += block.get("text", "")
         elif block.get("type") == "tool_use":
-            tool_calls.append({"name": block["name"], "input": block["input"]})
-    return {"text": text, "tool_calls": tool_calls, "usage": usage}
+            tool_calls.append({"name": block["name"], "input": block["input"], "id": block.get("id", block["name"])})
+    return {"text": text, "tool_calls": tool_calls, "raw_content": content, "usage": usage}
 
 
 class Coach:
@@ -629,28 +647,112 @@ This is a key coaching moment.
         return transcript_text, total_usage
 
     def _call_respond(self, messages: list[dict], transcript_text: str, user_summary: str = "", onboarding: dict | None = None, user_context: list[str] | None = None) -> dict:
-        """Returns {"text": str, "proposed_action": str|None, "estimated_minutes": int|None, "context_update": str|None, "usage": LLMUsage}."""
-        system = self._build_memory_prefix(user_summary, onboarding, user_context) + RESPOND_SYSTEM.format(transcripts=transcript_text)
-        result = _call_llm(
-            self.client,
-            system=system,
-            messages=messages,
-            max_tokens=1024,
-            tools=RESPOND_TOOLS,
-        )
+        """
+        Plan-first agentic response. Claude first outputs a plan, then the handler
+        executes each step sequentially, finishing with reply_to_user.
+        """
+        memory_prefix = self._build_memory_prefix(user_summary, onboarding, user_context)
+        total_usage = LLMUsage()
         proposed_action = None
         estimated_minutes = None
         context_update = None
         field_report = None
-        for tc in result.get("tool_calls", []):
-            if tc["name"] == "propose_action":
-                proposed_action = tc["input"].get("action")
-                estimated_minutes = tc["input"].get("estimated_minutes")
-            elif tc["name"] == "update_user_context":
-                context_update = tc["input"].get("fact")
-            elif tc["name"] == "create_field_report":
-                field_report = tc["input"]
-        return {"text": result["text"], "proposed_action": proposed_action, "estimated_minutes": estimated_minutes, "context_update": context_update, "field_report": field_report, "usage": result["usage"]}
+
+        # Step 1: Get plan from Claude
+        plan_system = memory_prefix + PLAN_SYSTEM.format(transcripts=transcript_text)
+        plan_result = _call_llm(
+            self.client,
+            system=plan_system,
+            messages=messages,
+            max_tokens=256,
+        )
+        total_usage = total_usage + plan_result["usage"]
+
+        # Parse plan
+        raw_plan = plan_result["text"].strip()
+        if raw_plan.startswith("```"):
+            raw_plan = raw_plan.split("\n", 1)[1] if "\n" in raw_plan else raw_plan[3:]
+        if raw_plan.endswith("```"):
+            raw_plan = raw_plan[:-3]
+        raw_plan = raw_plan.strip()
+
+        try:
+            plan_data = json.loads(raw_plan)
+            steps = plan_data.get("plan", ["reply_to_user"])
+        except json.JSONDecodeError:
+            steps = ["reply_to_user"]
+
+        # Ensure reply_to_user is always last
+        if "reply_to_user" not in steps:
+            steps.append("reply_to_user")
+
+        # Step 2: Execute each step
+        step_context = []  # accumulate results for the final reply
+
+        for step in steps:
+            if step == "reply_to_user":
+                # Final step: generate the text response with full context
+                reply_system = memory_prefix + RESPOND_SYSTEM.format(transcripts=transcript_text)
+                reply_messages = list(messages)
+                if step_context:
+                    # Add context of what was executed as a system-level hint
+                    context_note = "Before replying, note that the following background actions were just completed: " + "; ".join(step_context)
+                    reply_messages = list(messages[:-1]) + [
+                        {"role": "user", "content": messages[-1]["content"] if isinstance(messages[-1]["content"], str) else messages[-1]["content"]},
+                    ]
+                    reply_system += f"\n\n{context_note}"
+
+                reply_result = _call_llm(
+                    self.client,
+                    system=reply_system,
+                    messages=reply_messages,
+                    max_tokens=1024,
+                )
+                total_usage = total_usage + reply_result["usage"]
+                text = reply_result["text"]
+
+            elif step in STEP_PROMPTS:
+                # Execute a tool step
+                tool_map = {
+                    "create_field_report": [CREATE_FIELD_REPORT_TOOL],
+                    "update_user_context": [UPDATE_USER_CONTEXT_TOOL],
+                    "create_action": [PROPOSE_ACTION_TOOL],
+                }
+                tools = tool_map.get(step, [])
+                step_messages = list(messages) + [
+                    {"role": "assistant", "content": "I'll process this now."},
+                    {"role": "user", "content": STEP_PROMPTS[step]},
+                ]
+
+                step_result = _call_llm(
+                    self.client,
+                    system=memory_prefix + RESPOND_SYSTEM.format(transcripts=transcript_text),
+                    messages=step_messages,
+                    max_tokens=512,
+                    tools=tools,
+                )
+                total_usage = total_usage + step_result["usage"]
+
+                for tc in step_result.get("tool_calls", []):
+                    if tc["name"] == "propose_action":
+                        proposed_action = tc["input"].get("action")
+                        estimated_minutes = tc["input"].get("estimated_minutes")
+                        step_context.append(f"Suggested action: {proposed_action}")
+                    elif tc["name"] == "update_user_context":
+                        context_update = tc["input"].get("fact")
+                        step_context.append(f"Updated user context: {context_update}")
+                    elif tc["name"] == "create_field_report":
+                        field_report = tc["input"]
+                        step_context.append("Logged field report")
+
+        return {
+            "text": text,
+            "proposed_action": proposed_action,
+            "estimated_minutes": estimated_minutes,
+            "context_update": context_update,
+            "field_report": field_report,
+            "usage": total_usage,
+        }
 
     @staticmethod
     def _parse_route_response(text: str) -> tuple[Action, list[str]]:
