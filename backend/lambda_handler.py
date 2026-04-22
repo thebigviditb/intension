@@ -580,7 +580,6 @@ def _handle_chat(event: dict) -> dict:
 
     response_body = {
         "reply": result.reply,
-        "action": result.action,
     }
     if result.proposed_action:
         response_body["proposed_action"] = result.proposed_action
