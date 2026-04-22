@@ -23,7 +23,7 @@ Parameters:
 Globals:
   Function:
     Timeout: 120
-    MemorySize: 512
+    MemorySize: 1024
     Runtime: python3.10
     Architectures:
       - x86_64
