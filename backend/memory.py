@@ -59,11 +59,11 @@ def _get_memory_table():
 def load_memory(user_id: str) -> dict:
     """
     Load user memory. Returns:
-        {"summary": str, "current_session": list[dict], "last_updated": int, "onboarding": dict}
+        {"summary": str, "current_session": list[dict], "last_updated": int, "onboarding": dict, "user_context": list[str]}
     """
     table = _get_memory_table()
     if not table:
-        return {"summary": "", "current_session": [], "last_updated": 0, "onboarding": {}}
+        return {"summary": "", "current_session": [], "last_updated": 0, "onboarding": {}, "user_context": []}
     try:
         resp = table.get_item(Key={"user_id": user_id})
         item = resp.get("Item", {})
@@ -72,26 +72,32 @@ def load_memory(user_id: str) -> dict:
             "current_session": item.get("current_session", []),
             "last_updated": int(item.get("last_updated", 0)),
             "onboarding": item.get("onboarding", {}),
+            "user_context": item.get("user_context", []),
         }
     except Exception as e:
         print(f"Failed to load memory: {e}")
-        return {"summary": "", "current_session": [], "last_updated": 0, "onboarding": {}}
+        return {"summary": "", "current_session": [], "last_updated": 0, "onboarding": {}, "user_context": []}
 
 
-def save_memory(user_id: str, summary: str, current_session: list[dict]):
-    """Save user memory (summary + current session). Uses update_item to preserve onboarding."""
+def save_memory(user_id: str, summary: str, current_session: list[dict], user_context: list[str] | None = None):
+    """Save user memory. Uses update_item to preserve onboarding and other fields."""
     table = _get_memory_table()
     if not table:
         return
     try:
+        update_expr = "SET summary = :s, current_session = :cs, last_updated = :lu"
+        values = {
+            ":s": summary,
+            ":cs": current_session,
+            ":lu": int(time.time()),
+        }
+        if user_context is not None:
+            update_expr += ", user_context = :uc"
+            values[":uc"] = user_context
         table.update_item(
             Key={"user_id": user_id},
-            UpdateExpression="SET summary = :s, current_session = :cs, last_updated = :lu",
-            ExpressionAttributeValues={
-                ":s": summary,
-                ":cs": current_session,
-                ":lu": int(time.time()),
-            },
+            UpdateExpression=update_expr,
+            ExpressionAttributeValues=values,
         )
     except Exception as e:
         print(f"Failed to save memory: {e}")

@@ -76,6 +76,7 @@ RULES:
 - If a topic is complex, ask if they want the overview or full breakdown before dumping everything.
 - Never use em dashes.
 - You have a propose_action tool. Use it when there's a clear, specific next step.
+- You have an update_user_context tool. Call it only when the user reveals a meaningful personal detail (age, relationship status, location, dating history) not already in KNOWN USER FACTS.
 
 --- RELEVANT TRANSCRIPTS ---
 {transcripts}"""
@@ -119,6 +120,7 @@ class CoachResponse:
     estimated_minutes: int | None = None  # LLM-estimated time to complete
     usage: LLMUsage | None = None  # total token usage across all LLM calls this turn
     sources: list[str] | None = None  # video titles used for the response
+    context_update: str | None = None  # new user fact detected by LLM
 
 
 def _create_client(api_key: str | None = None):
@@ -155,6 +157,30 @@ PROPOSE_ACTION_TOOL = {
         "required": ["action", "estimated_minutes"]
     }
 }
+
+
+UPDATE_USER_CONTEXT_TOOL = {
+    "name": "update_user_context",
+    "description": (
+        "Call this ONLY when the user reveals a meaningful personal detail that would "
+        "change how you coach them in future conversations. Examples: age, relationship "
+        "status, location, dating history, major life changes. Do NOT call for transient "
+        "details, opinions, or information only relevant to the current question. Do NOT "
+        "call for facts already listed in KNOWN USER FACTS."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "fact": {
+                "type": "string",
+                "description": "A concise factual statement in third person, e.g. 'User is 25 years old' or 'User recently ended a 3-year relationship'."
+            }
+        },
+        "required": ["fact"]
+    }
+}
+
+RESPOND_TOOLS = [PROPOSE_ACTION_TOOL, UPDATE_USER_CONTEXT_TOOL]
 
 
 def _call_llm(client, system: str, messages: list[dict], max_tokens: int, tools: list | None = None) -> dict:
@@ -377,7 +403,7 @@ class Coach:
     # ---------- LLM calls ----------
 
     @staticmethod
-    def _build_memory_prefix(user_summary: str, onboarding: dict | None = None) -> str:
+    def _build_memory_prefix(user_summary: str, onboarding: dict | None = None, user_context: list[str] | None = None) -> str:
         parts = []
 
         if onboarding and onboarding.get("completed"):
@@ -414,6 +440,9 @@ class Coach:
             if profile_lines:
                 parts.append("--- USER PROFILE ---\n" + "\n".join(profile_lines) + "\n---\n")
 
+        if user_context:
+            parts.append("--- KNOWN USER FACTS ---\n" + "\n".join(f"- {fact}" for fact in user_context) + "\n---\n")
+
         if user_summary:
             parts.append(f"""--- USER HISTORY ---
 You have an ongoing coaching relationship with this user. Here is what you know \
@@ -431,12 +460,12 @@ This is a key coaching moment.
 
         return "\n".join(parts)
 
-    def _call_route(self, messages: list[dict], user_summary: str = "", onboarding: dict | None = None) -> tuple[Action, list[str], str | None, list[str] | None, LLMUsage]:
+    def _call_route(self, messages: list[dict], user_summary: str = "", onboarding: dict | None = None, user_context: list[str] | None = None) -> tuple[Action, list[str], str | None, list[str] | None, LLMUsage]:
         """
         Route + Navigate combined. Returns (action, payload, transcript_text, sources, usage).
         transcript_text and sources are populated only for MATCHED.
         """
-        system = self._build_memory_prefix(user_summary, onboarding) + ROUTE_SYSTEM.format(index=self._format_index())
+        system = self._build_memory_prefix(user_summary, onboarding, user_context) + ROUTE_SYSTEM.format(index=self._format_index())
         result = _call_llm(
             self.client,
             system=system,
@@ -460,8 +489,8 @@ This is a key coaching moment.
 
         return action, payload, transcript_text, sources, total_usage
 
-    def _call_disambiguate(self, video_ids: list[str], user_summary: str = "", onboarding: dict | None = None) -> tuple[str, LLMUsage]:
-        system = self._build_memory_prefix(user_summary, onboarding) + DISAMBIGUATE_SYSTEM.format(candidates=self._format_candidates(video_ids))
+    def _call_disambiguate(self, video_ids: list[str], user_summary: str = "", onboarding: dict | None = None, user_context: list[str] | None = None) -> tuple[str, LLMUsage]:
+        system = self._build_memory_prefix(user_summary, onboarding, user_context) + DISAMBIGUATE_SYSTEM.format(candidates=self._format_candidates(video_ids))
         result = _call_llm(
             self.client,
             system=system,
@@ -548,23 +577,26 @@ This is a key coaching moment.
         transcript_text = self._format_chunks(chunks) if chunks else self._format_transcripts(video_ids)
         return transcript_text, total_usage
 
-    def _call_respond(self, messages: list[dict], transcript_text: str, user_summary: str = "", onboarding: dict | None = None) -> dict:
-        """Returns {"text": str, "proposed_action": str|None, "estimated_minutes": int|None, "usage": LLMUsage}."""
-        system = self._build_memory_prefix(user_summary, onboarding) + RESPOND_SYSTEM.format(transcripts=transcript_text)
+    def _call_respond(self, messages: list[dict], transcript_text: str, user_summary: str = "", onboarding: dict | None = None, user_context: list[str] | None = None) -> dict:
+        """Returns {"text": str, "proposed_action": str|None, "estimated_minutes": int|None, "context_update": str|None, "usage": LLMUsage}."""
+        system = self._build_memory_prefix(user_summary, onboarding, user_context) + RESPOND_SYSTEM.format(transcripts=transcript_text)
         result = _call_llm(
             self.client,
             system=system,
             messages=messages,
             max_tokens=1024,
-            tools=[PROPOSE_ACTION_TOOL],
+            tools=RESPOND_TOOLS,
         )
         proposed_action = None
         estimated_minutes = None
+        context_update = None
         for tc in result.get("tool_calls", []):
             if tc["name"] == "propose_action":
                 proposed_action = tc["input"].get("action")
                 estimated_minutes = tc["input"].get("estimated_minutes")
-        return {"text": result["text"], "proposed_action": proposed_action, "estimated_minutes": estimated_minutes, "usage": result["usage"]}
+            elif tc["name"] == "update_user_context":
+                context_update = tc["input"].get("fact")
+        return {"text": result["text"], "proposed_action": proposed_action, "estimated_minutes": estimated_minutes, "context_update": context_update, "usage": result["usage"]}
 
     @staticmethod
     def _parse_route_response(text: str) -> tuple[Action, list[str]]:
@@ -600,7 +632,7 @@ This is a key coaching moment.
             content.append({"type": "text", "text": text})
         return content
 
-    def handle_turn(self, history: list[dict], user_message: str, user_summary: str = "", images: list[dict] | None = None, onboarding: dict | None = None) -> CoachResponse:
+    def handle_turn(self, history: list[dict], user_message: str, user_summary: str = "", images: list[dict] | None = None, onboarding: dict | None = None, user_context: list[str] | None = None) -> CoachResponse:
         """
         Run one conversation turn.
 
@@ -614,25 +646,27 @@ This is a key coaching moment.
         user_content = self._build_user_content(user_message, images)
         messages = list(history) + [{"role": "user", "content": user_content}]
 
-        action, payload, transcript_text, sources, total_usage = self._call_route(messages, user_summary, onboarding)
+        action, payload, transcript_text, sources, total_usage = self._call_route(messages, user_summary, onboarding, user_context)
 
         proposed_action = None
         estimated_minutes = None
+        context_update = None
         if action == "NEED_MORE_INFO":
             reply = " ".join(payload)
         elif action == "DISAMBIGUATE":
-            reply, disamb_usage = self._call_disambiguate(payload, user_summary, onboarding)
+            reply, disamb_usage = self._call_disambiguate(payload, user_summary, onboarding, user_context)
             total_usage = total_usage + disamb_usage
         else:  # MATCHED
-            respond_result = self._call_respond(messages, transcript_text, user_summary, onboarding)
+            respond_result = self._call_respond(messages, transcript_text, user_summary, onboarding, user_context)
             reply = respond_result["text"]
             proposed_action = respond_result["proposed_action"]
             estimated_minutes = respond_result["estimated_minutes"]
+            context_update = respond_result["context_update"]
             total_usage = total_usage + respond_result["usage"]
 
         updated_history = messages + [{"role": "assistant", "content": reply}]
         return CoachResponse(
             reply=reply, history=updated_history, action=action,
             proposed_action=proposed_action, estimated_minutes=estimated_minutes,
-            usage=total_usage, sources=sources,
+            usage=total_usage, sources=sources, context_update=context_update,
         )

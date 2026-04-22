@@ -66,6 +66,9 @@ export function ChatProvider({ children }) {
                 if (data.sources && data.sources.length > 0) {
                     assistantMsg.sources = data.sources;
                 }
+                if (data.context_update) {
+                    assistantMsg.contextUpdate = data.context_update;
+                }
                 setMessages(prev => [...prev, assistantMsg]);
             }
         } catch (err) {

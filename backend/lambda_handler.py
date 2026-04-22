@@ -490,7 +490,13 @@ def _handle_chat(event: dict) -> dict:
 
         # Run coach with memory-aware context
         images = body.get("images") or None
-        result = coach.handle_turn(history_for_coach, body["message"], user_summary=mem["summary"], images=images, onboarding=mem.get("onboarding"))
+        result = coach.handle_turn(history_for_coach, body["message"], user_summary=mem["summary"], images=images, onboarding=mem.get("onboarding"), user_context=mem.get("user_context", []))
+
+        # Handle context update from LLM
+        if result.context_update:
+            user_context = mem.get("user_context", [])
+            user_context.append(result.context_update)
+            mem["user_context"] = user_context
 
         # Append to current session (text only for memory, images are too large to store)
         mem["current_session"].append({"role": "user", "content": body["message"] or "[sent an image]"})
@@ -500,16 +506,16 @@ def _handle_chat(event: dict) -> dict:
         if memory.should_compress(mem["current_session"]):
             llm_client = coach.client
             def llm_call_mid(system, messages, max_tokens):
-                result = _call_llm(llm_client, system, messages, max_tokens)
-                return result["text"]
+                r = _call_llm(llm_client, system, messages, max_tokens)
+                return r["text"]
             new_summary = memory.compress_session(
                 mem["summary"], mem["current_session"], llm_call_mid
             )
             mem["summary"] = new_summary
             mem["current_session"] = []
 
-        # Save memory
-        memory.save_memory(user_id, mem["summary"], mem["current_session"])
+        # Save memory (including user_context if updated)
+        memory.save_memory(user_id, mem["summary"], mem["current_session"], user_context=mem.get("user_context"))
 
     except Exception as e:
         print(f"Coach error: {e}")
@@ -533,6 +539,8 @@ def _handle_chat(event: dict) -> dict:
             response_body["estimated_minutes"] = result.estimated_minutes
     if result.sources:
         response_body["sources"] = result.sources
+    if result.context_update:
+        response_body["context_update"] = result.context_update
     return _response(200, response_body)
 
 
