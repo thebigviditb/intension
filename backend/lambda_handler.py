@@ -128,10 +128,12 @@ def _save_field_report(user_id: str, report_data: dict, current_session: list[di
     try:
         import uuid
         now = int(time.time())
-        # Extract the raw conversation from the current session
+        # Extract the raw conversation — LLM specifies how many messages are relevant
+        msg_count = report_data.get("relevant_message_count", 20)
+        msg_count = max(2, min(int(msg_count), len(current_session)))
         raw_conversation = "\n".join(
             f"{'User' if m['role'] == 'user' else 'Coach'}: {m.get('content', '')}"
-            for m in current_session[-20:]  # last 20 messages max
+            for m in current_session[-msg_count:]
         )
         table.put_item(Item={
             "user_id": user_id,

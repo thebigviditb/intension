@@ -221,9 +221,13 @@ CREATE_FIELD_REPORT_TOOL = {
             "failure_manifestation": {
                 "type": "string",
                 "description": "What the failure actually looked like in the interaction."
+            },
+            "relevant_message_count": {
+                "type": "integer",
+                "description": "Number of recent messages (from the end of the conversation) that contain the field report discussion. Include the full back-and-forth where the interaction was recounted."
             }
         },
-        "required": ["interaction_type", "what_worked", "what_didnt", "user_energy", "failure_categories", "failure_root_cause", "failure_manifestation"]
+        "required": ["interaction_type", "what_worked", "what_didnt", "user_energy", "failure_categories", "failure_root_cause", "failure_manifestation", "relevant_message_count"]
     }
 }
 
