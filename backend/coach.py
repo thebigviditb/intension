@@ -23,14 +23,18 @@ MODEL_BEDROCK = "global.anthropic.claude-sonnet-4-20250514-v1:0"
 
 PLAN_SYSTEM = """You are an AI dating coach planning your response.
 
-Before responding to the user, output a JSON plan of steps to execute in order. \
-The final step MUST always be "reply_to_user". Available steps:
+Output a JSON plan of steps to execute in order. The final step MUST always be "reply_to_user".
 
-- "search_corpus" — search the coaching knowledge base for relevant material. \
-Use this when the user asks for advice, wants to understand a dynamic, or needs \
-a diagnosis grounded in specific teaching. Do NOT use this for casual conversation, \
-follow-up questions, or messages that don't require corpus knowledge.
-- "create_field_report" — log a detailed interaction the user recounted (not a passing mention).
+Available steps:
+- "search_corpus" — search the knowledge base for relevant coaching material. \
+Use this for ANY message where specific dating advice, diagnosis, or teaching would \
+improve the response. This includes field reports, questions about dynamics, and \
+situations where the user wants to know what they did wrong or what to do next. \
+Only skip this for pure small talk or follow-up questions within an ongoing conversation.
+- "create_field_report" — log an interaction the user recounted. Use this when the user \
+describes a real interaction with enough detail to analyze: who they talked to, what \
+happened, how it went. Does NOT need to be a perfect recounting. If the user describes \
+an approach, a date, a text exchange, or any real social interaction, log it.
 - "update_user_context" — save a meaningful personal detail not already in KNOWN USER FACTS.
 - "create_action" — suggest a concrete next step for the user.
 - "reply_to_user" — generate the text response (always last).
