@@ -186,6 +186,16 @@ TOOL_MAP = {
 
 # ---------- Data classes ----------
 
+def _parse_json(raw: str) -> any:
+    """Strip markdown code fences and parse JSON."""
+    raw = raw.strip()
+    if raw.startswith("```"):
+        raw = raw.split("\n", 1)[1] if "\n" in raw else raw[3:]
+    if raw.endswith("```"):
+        raw = raw[:-3]
+    return json.loads(raw.strip())
+
+
 @dataclass
 class LLMUsage:
     input_tokens: int = 0
@@ -222,7 +232,7 @@ def _create_client(api_key: str | None = None):
 
 
 def _call_llm(client, system: str, messages: list[dict], max_tokens: int, tools: list | None = None) -> dict:
-    """Returns {"text": str, "tool_calls": list[dict], "raw_content": list, "usage": LLMUsage}."""
+    """Returns {"text": str, "tool_calls": list[dict], "usage": LLMUsage}."""
     usage = LLMUsage()
 
     if USE_BEDROCK:
@@ -262,7 +272,7 @@ def _call_llm(client, system: str, messages: list[dict], max_tokens: int, tools:
             text += block.get("text", "")
         elif block.get("type") == "tool_use":
             tool_calls.append({"name": block["name"], "input": block["input"], "id": block.get("id", block["name"])})
-    return {"text": text, "tool_calls": tool_calls, "raw_content": content, "usage": usage}
+    return {"text": text, "tool_calls": tool_calls, "usage": usage}
 
 
 # ---------- Coach ----------
@@ -378,18 +388,11 @@ class Coach:
         )
         total_usage = total_usage + result["usage"]
 
-        raw = result["text"].strip()
-        if raw.startswith("```"):
-            raw = raw.split("\n", 1)[1] if "\n" in raw else raw[3:]
-        if raw.endswith("```"):
-            raw = raw[:-3]
-        raw = raw.strip()
-
         try:
-            video_ids = json.loads(raw)
+            video_ids = _parse_json(result["text"])
             if not isinstance(video_ids, list):
                 video_ids = []
-        except json.JSONDecodeError:
+        except (json.JSONDecodeError, ValueError):
             video_ids = []
 
         if not video_ids:
@@ -416,15 +419,8 @@ class Coach:
             )
             total_usage = total_usage + nav_result["usage"]
 
-            nav_raw = nav_result["text"].strip()
-            if nav_raw.startswith("```"):
-                nav_raw = nav_raw.split("\n", 1)[1] if "\n" in nav_raw else nav_raw[3:]
-            if nav_raw.endswith("```"):
-                nav_raw = nav_raw[:-3]
-            nav_raw = nav_raw.strip()
-
             try:
-                selected = json.loads(nav_raw)
+                selected = _parse_json(nav_result["text"])
                 if isinstance(selected, list):
                     for sel in selected[:3]:
                         vid = sel.get("video_id")
@@ -547,15 +543,8 @@ class Coach:
         )
         total_usage = total_usage + plan_result["usage"]
 
-        raw_plan = plan_result["text"].strip()
-        if raw_plan.startswith("```"):
-            raw_plan = raw_plan.split("\n", 1)[1] if "\n" in raw_plan else raw_plan[3:]
-        if raw_plan.endswith("```"):
-            raw_plan = raw_plan[:-3]
-        raw_plan = raw_plan.strip()
-
         try:
-            plan_data = json.loads(raw_plan)
+            plan_data = _parse_json(plan_result["text"])
             steps = plan_data.get("plan", ["reply_to_user"])
         except json.JSONDecodeError:
             steps = ["reply_to_user"]
