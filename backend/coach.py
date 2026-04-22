@@ -594,15 +594,14 @@ class Coach:
 
             elif step in STEP_PROMPTS:
                 tools = TOOL_MAP.get(step, [])
-                step_messages = list(messages) + [
-                    {"role": "assistant", "content": "Processing."},
-                    {"role": "user", "content": STEP_PROMPTS[step]},
-                ]
+                step_system = memory_prefix + RESPOND_SYSTEM.format(
+                    transcripts=f"--- RELEVANT TRANSCRIPTS ---\n{transcript_text}" if transcript_text else ""
+                ) + f"\n\nYour task: {STEP_PROMPTS[step]}"
 
                 step_result = _call_llm(
                     self.client,
-                    system=memory_prefix + RESPOND_SYSTEM.format(transcripts=f"--- RELEVANT TRANSCRIPTS ---\n{transcript_text}" if transcript_text else ""),
-                    messages=step_messages,
+                    system=step_system,
+                    messages=messages,
                     max_tokens=512,
                     tools=tools,
                 )
