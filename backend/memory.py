@@ -79,17 +79,20 @@ def load_memory(user_id: str) -> dict:
 
 
 def save_memory(user_id: str, summary: str, current_session: list[dict]):
-    """Save user memory (summary + current session)."""
+    """Save user memory (summary + current session). Uses update_item to preserve onboarding."""
     table = _get_memory_table()
     if not table:
         return
     try:
-        table.put_item(Item={
-            "user_id": user_id,
-            "summary": summary,
-            "current_session": current_session,
-            "last_updated": int(time.time()),
-        })
+        table.update_item(
+            Key={"user_id": user_id},
+            UpdateExpression="SET summary = :s, current_session = :cs, last_updated = :lu",
+            ExpressionAttributeValues={
+                ":s": summary,
+                ":cs": current_session,
+                ":lu": int(time.time()),
+            },
+        )
     except Exception as e:
         print(f"Failed to save memory: {e}")
 
