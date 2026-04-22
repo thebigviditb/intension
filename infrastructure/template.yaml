@@ -254,14 +254,6 @@ Resources:
                 - "arn:aws:bedrock:*:*:inference-profile/global.anthropic.*"
       FunctionUrlConfig:
         AuthType: NONE
-        Cors:
-          AllowOrigins:
-            - !Ref AllowedOrigin
-          AllowMethods:
-            - "*"
-          AllowHeaders:
-            - "*"
-          MaxAge: 600
 
   # --- CloudWatch Dashboard ---
   HealthDashboard:
