@@ -77,6 +77,7 @@ RULES:
 - Never use em dashes.
 - You have a propose_action tool. Use it when there's a clear, specific next step.
 - You have an update_user_context tool. Call it only when the user reveals a meaningful personal detail (age, relationship status, location, dating history) not already in KNOWN USER FACTS.
+- You have a create_field_report tool. When the user recounts a real interaction in enough detail to analyze (not a passing mention, but a real recounting with a sticking point), call it to log the interaction. Do not announce that you are logging anything. Ask natural follow-up questions to draw out detail as part of the conversation. Call the tool when you have enough to populate it meaningfully, then continue the conversation naturally.
 
 --- RELEVANT TRANSCRIPTS ---
 {transcripts}"""
@@ -121,6 +122,7 @@ class CoachResponse:
     usage: LLMUsage | None = None  # total token usage across all LLM calls this turn
     sources: list[str] | None = None  # video titles used for the response
     context_update: str | None = None  # new user fact detected by LLM
+    field_report: dict | None = None  # field report data from create_field_report tool
 
 
 def _create_client(api_key: str | None = None):
@@ -180,7 +182,52 @@ UPDATE_USER_CONTEXT_TOOL = {
     }
 }
 
-RESPOND_TOOLS = [PROPOSE_ACTION_TOOL, UPDATE_USER_CONTEXT_TOOL]
+CREATE_FIELD_REPORT_TOOL = {
+    "name": "create_field_report",
+    "description": (
+        "Call this when the user has recounted a real interaction in enough detail to "
+        "meaningfully analyze. A passing mention does not qualify. A detailed recounting "
+        "with a clear sticking point does. Do NOT announce that you are logging anything. "
+        "Continue the conversation naturally after calling this tool."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "interaction_type": {
+                "type": "string",
+                "description": "Free text describing the type of interaction, e.g. 'bar 2-set w/wingman', 'dating app date', 'day 2', 'cold approach daygame'."
+            },
+            "what_worked": {
+                "type": "string",
+                "description": "What the user did well in the interaction."
+            },
+            "what_didnt": {
+                "type": "string",
+                "description": "What didn't work or went wrong."
+            },
+            "user_energy": {
+                "type": "string",
+                "description": "Brief description of the user's energy/state during the interaction."
+            },
+            "failure_categories": {
+                "type": "array",
+                "items": {"type": "string", "enum": ["approach_anxiety", "inner_game", "staying_in_set", "escalation", "closing", "texting", "relationships", "other"]},
+                "description": "One or more failure categories."
+            },
+            "failure_root_cause": {
+                "type": "string",
+                "description": "The specific underlying belief or reason for the failure."
+            },
+            "failure_manifestation": {
+                "type": "string",
+                "description": "What the failure actually looked like in the interaction."
+            }
+        },
+        "required": ["interaction_type", "what_worked", "what_didnt", "user_energy", "failure_categories", "failure_root_cause", "failure_manifestation"]
+    }
+}
+
+RESPOND_TOOLS = [PROPOSE_ACTION_TOOL, UPDATE_USER_CONTEXT_TOOL, CREATE_FIELD_REPORT_TOOL]
 
 
 def _call_llm(client, system: str, messages: list[dict], max_tokens: int, tools: list | None = None) -> dict:
@@ -590,13 +637,16 @@ This is a key coaching moment.
         proposed_action = None
         estimated_minutes = None
         context_update = None
+        field_report = None
         for tc in result.get("tool_calls", []):
             if tc["name"] == "propose_action":
                 proposed_action = tc["input"].get("action")
                 estimated_minutes = tc["input"].get("estimated_minutes")
             elif tc["name"] == "update_user_context":
                 context_update = tc["input"].get("fact")
-        return {"text": result["text"], "proposed_action": proposed_action, "estimated_minutes": estimated_minutes, "context_update": context_update, "usage": result["usage"]}
+            elif tc["name"] == "create_field_report":
+                field_report = tc["input"]
+        return {"text": result["text"], "proposed_action": proposed_action, "estimated_minutes": estimated_minutes, "context_update": context_update, "field_report": field_report, "usage": result["usage"]}
 
     @staticmethod
     def _parse_route_response(text: str) -> tuple[Action, list[str]]:
@@ -651,6 +701,7 @@ This is a key coaching moment.
         proposed_action = None
         estimated_minutes = None
         context_update = None
+        field_report = None
         if action == "NEED_MORE_INFO":
             reply = " ".join(payload)
         elif action == "DISAMBIGUATE":
@@ -662,6 +713,7 @@ This is a key coaching moment.
             proposed_action = respond_result["proposed_action"]
             estimated_minutes = respond_result["estimated_minutes"]
             context_update = respond_result["context_update"]
+            field_report = respond_result["field_report"]
             total_usage = total_usage + respond_result["usage"]
 
         updated_history = messages + [{"role": "assistant", "content": reply}]
@@ -669,4 +721,5 @@ This is a key coaching moment.
             reply=reply, history=updated_history, action=action,
             proposed_action=proposed_action, estimated_minutes=estimated_minutes,
             usage=total_usage, sources=sources, context_update=context_update,
+            field_report=field_report,
         )

@@ -69,6 +69,9 @@ export function ChatProvider({ children }) {
                 if (data.context_update) {
                     assistantMsg.contextUpdate = data.context_update;
                 }
+                if (data.field_report_logged) {
+                    assistantMsg.fieldReportLogged = true;
+                }
                 setMessages(prev => [...prev, assistantMsg]);
             }
         } catch (err) {

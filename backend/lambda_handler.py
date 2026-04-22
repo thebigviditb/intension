@@ -52,6 +52,7 @@ COGNITO_USER_POOL_ID = os.environ.get("COGNITO_USER_POOL_ID")
 COGNITO_CLIENT_ID = os.environ.get("COGNITO_CLIENT_ID")
 ACTIONS_TABLE = os.environ.get("ACTIONS_TABLE")
 USAGE_TABLE = os.environ.get("USAGE_TABLE")
+FIELD_REPORTS_TABLE = os.environ.get("FIELD_REPORTS_TABLE")
 AWS_REGION = os.environ.get("AWS_REGION", "us-west-2")
 
 # Bedrock pricing per 1M tokens (Sonnet 4)
@@ -102,11 +103,53 @@ def get_actions_table():
 _ddb_usage = None
 
 
+_ddb_field_reports = None
+
+
+def get_field_reports_table():
+    global _ddb_field_reports
+    if _ddb_field_reports is None and FIELD_REPORTS_TABLE:
+        _ddb_field_reports = _get_ddb_resource().Table(FIELD_REPORTS_TABLE)
+    return _ddb_field_reports
+
+
 def get_usage_table():
     global _ddb_usage
     if _ddb_usage is None and USAGE_TABLE:
         _ddb_usage = _get_ddb_resource().Table(USAGE_TABLE)
     return _ddb_usage
+
+
+def _save_field_report(user_id: str, report_data: dict, current_session: list[dict]):
+    """Save a field report to DynamoDB."""
+    table = get_field_reports_table()
+    if not table:
+        return
+    try:
+        import uuid
+        now = int(time.time())
+        # Extract the raw conversation from the current session
+        raw_conversation = "\n".join(
+            f"{'User' if m['role'] == 'user' else 'Coach'}: {m.get('content', '')}"
+            for m in current_session[-20:]  # last 20 messages max
+        )
+        table.put_item(Item={
+            "user_id": user_id,
+            "field_report_id": str(uuid.uuid4()),
+            "created_at": now,
+            "interaction_type": report_data.get("interaction_type", ""),
+            "what_worked": report_data.get("what_worked", ""),
+            "what_didnt": report_data.get("what_didnt", ""),
+            "user_energy": report_data.get("user_energy", ""),
+            "failure_node": {
+                "categories": report_data.get("failure_categories", []),
+                "root_cause": report_data.get("failure_root_cause", ""),
+                "manifestation": report_data.get("failure_manifestation", ""),
+            },
+            "raw_conversation": raw_conversation,
+        })
+    except Exception as e:
+        print(f"Failed to save field report: {e}")
 
 
 def _record_usage(user_id: str, input_tokens: int, output_tokens: int):
@@ -498,6 +541,10 @@ def _handle_chat(event: dict) -> dict:
             user_context.append(result.context_update)
             mem["user_context"] = user_context
 
+        # Handle field report from LLM
+        if result.field_report:
+            _save_field_report(user_id, result.field_report, mem["current_session"])
+
         # Append to current session (text only for memory, images are too large to store)
         mem["current_session"].append({"role": "user", "content": body["message"] or "[sent an image]"})
         mem["current_session"].append({"role": "assistant", "content": result.reply})
@@ -541,6 +588,8 @@ def _handle_chat(event: dict) -> dict:
         response_body["sources"] = result.sources
     if result.context_update:
         response_body["context_update"] = result.context_update
+    if result.field_report:
+        response_body["field_report_logged"] = True
     return _response(200, response_body)
 
 

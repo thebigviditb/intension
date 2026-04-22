@@ -26,6 +26,9 @@ export default function MessageList({ messages, busy, onAcceptAction, onTweakAct
                         {msg.contextUpdate && (
                             <div className="context-ping">Profile updated</div>
                         )}
+                        {msg.fieldReportLogged && (
+                            <div className="context-ping">Interaction logged</div>
+                        )}
                         {msg.proposedAction && (
                             <ActionCard
                                 text={msg.proposedAction}
