@@ -252,104 +252,21 @@ Resources:
                 - "arn:aws:bedrock:*::foundation-model/anthropic.*"
                 - "arn:aws:bedrock:us-west-2:*:inference-profile/us.anthropic.*"
                 - "arn:aws:bedrock:*:*:inference-profile/global.anthropic.*"
-      Events:
-        ChatApi:
-          Type: HttpApi
-          Properties:
-            Path: /api/chat
-            Method: POST
-            ApiId: !Ref CoachApi
-        ChatApiOptions:
-          Type: HttpApi
-          Properties:
-            Path: /api/chat
-            Method: OPTIONS
-            ApiId: !Ref CoachApi
-        ConversationsApi:
-          Type: HttpApi
-          Properties:
-            Path: /api/conversations
-            Method: GET
-            ApiId: !Ref CoachApi
-        ConversationApi:
-          Type: HttpApi
-          Properties:
-            Path: /api/conversations/{id}
-            Method: GET
-            ApiId: !Ref CoachApi
-        ActionsListApi:
-          Type: HttpApi
-          Properties:
-            Path: /api/actions
-            Method: GET
-            ApiId: !Ref CoachApi
-        ActionsCreateApi:
-          Type: HttpApi
-          Properties:
-            Path: /api/actions
-            Method: POST
-            ApiId: !Ref CoachApi
-        ActionsUpdateApi:
-          Type: HttpApi
-          Properties:
-            Path: /api/actions/{id}
-            Method: PATCH
-            ApiId: !Ref CoachApi
-        ActionsDeleteApi:
-          Type: HttpApi
-          Properties:
-            Path: /api/actions/{id}
-            Method: DELETE
-            ApiId: !Ref CoachApi
-        UsageApi:
-          Type: HttpApi
-          Properties:
-            Path: /api/usage
-            Method: GET
-            ApiId: !Ref CoachApi
-        OnboardApi:
-          Type: HttpApi
-          Properties:
-            Path: /api/onboard
-            Method: POST
-            ApiId: !Ref CoachApi
-        ProfileApi:
-          Type: HttpApi
-          Properties:
-            Path: /api/profile
-            Method: GET
-            ApiId: !Ref CoachApi
-        PingApi:
-          Type: HttpApi
-          Properties:
-            Path: /api/ping
-            Method: POST
-            ApiId: !Ref CoachApi
-        AccountResetApi:
-          Type: HttpApi
-          Properties:
-            Path: /api/account/reset
-            Method: POST
-            ApiId: !Ref CoachApi
-
-  # --- HTTP API Gateway ---
-  CoachApi:
-    Type: AWS::Serverless::HttpApi
-    Properties:
-      StageName: prod
-      CorsConfiguration:
-        AllowOrigins:
-          - !Ref AllowedOrigin
-        AllowMethods:
-          - GET
-          - POST
-          - PATCH
-          - DELETE
-          - OPTIONS
-        AllowHeaders:
-          - Content-Type
-          - Authorization
-        MaxAge: 600
+      FunctionUrlConfig:
+        AuthType: NONE
+        Cors:
+          AllowOrigins:
+            - !Ref AllowedOrigin
+          AllowMethods:
+            - GET
+            - POST
+            - PATCH
+            - DELETE
+            - OPTIONS
+          AllowHeaders:
+            - Content-Type
+            - Authorization
+          MaxAge: 600
 
   # --- CloudWatch Dashboard ---
   HealthDashboard:
@@ -400,10 +317,9 @@ Resources:
               "type": "metric",
               "x": 12, "y": 6, "width": 12, "height": 6,
               "properties": {
-                "title": "API Gateway 4xx / 5xx",
+                "title": "Lambda Errors",
                 "metrics": [
-                  ["AWS/ApiGateway", "4xx", "ApiId", "${CoachApi}", {"stat": "Sum"}],
-                  ["AWS/ApiGateway", "5xx", "ApiId", "${CoachApi}", {"stat": "Sum"}]
+                  ["AWS/Lambda", "Errors", "FunctionName", "intension-coach", {"stat": "Sum"}]
                 ],
                 "period": 300,
                 "region": "${AWS::Region}"
@@ -506,8 +422,8 @@ Resources:
 
 Outputs:
   ApiUrl:
-    Description: API Gateway endpoint URL
-    Value: !Sub "https://${CoachApi}.execute-api.${AWS::Region}.amazonaws.com/prod"
+    Description: Lambda Function URL
+    Value: !GetAtt CoachFunctionUrl.FunctionUrl
   CoachFunctionArn:
     Description: Lambda function ARN
     Value: !GetAtt CoachFunction.Arn
