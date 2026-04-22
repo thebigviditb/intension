@@ -7,7 +7,7 @@ import ChatInput from '../components/ChatInput';
 import MessageList from '../components/MessageList';
 import './Chat.css';
 
-const API_BASE = (process.env.REACT_APP_API_URL || "https://5xg0tfvwd2.execute-api.us-west-2.amazonaws.com/prod/api/chat").replace('/api/chat', '');
+const API_BASE = (process.env.REACT_APP_API_URL || "https://ukd45lve3kvj45tahklem6d67q0fbbxm.lambda-url.us-west-2.on.aws/api/chat").replace('/api/chat', '');
 
 export default function ChatPage() {
     const auth = useAuth();
