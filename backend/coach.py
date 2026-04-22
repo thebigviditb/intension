@@ -191,8 +191,11 @@ TOOL_MAP = {
 # ---------- Data classes ----------
 
 def _parse_json(raw: str) -> any:
-    """Strip markdown code fences and parse JSON."""
+    """Strip markdown code fences, fix double braces, and parse JSON."""
     raw = raw.strip()
+    # Fix double braces (LLM sometimes mimics Python format string escaping)
+    if raw.startswith("{{") and raw.endswith("}}"):
+        raw = raw[1:-1]
     if raw.startswith("```"):
         raw = raw.split("\n", 1)[1] if "\n" in raw else raw[3:]
     if raw.endswith("```"):
@@ -392,6 +395,7 @@ class Coach:
         )
         total_usage = total_usage + result["usage"]
 
+        print(f"[search] raw_result: {result['text'][:300]}")
         try:
             video_ids = _parse_json(result["text"])
             if not isinstance(video_ids, list):
@@ -538,6 +542,9 @@ class Coach:
         memory_prefix = self._build_memory_prefix(user_summary, onboarding, user_context)
         total_usage = LLMUsage()
 
+        print(f"[coach] message: {str(user_message)[:200]}")
+        print(f"[coach] history_len: {len(history)} memory_prefix_len: {len(memory_prefix)}")
+
         # Step 1: Get plan
         plan_result = _call_llm(
             self.client,
@@ -546,15 +553,18 @@ class Coach:
             max_tokens=256,
         )
         total_usage = total_usage + plan_result["usage"]
+        print(f"[coach] plan_raw: {plan_result['text'][:500]}")
 
         try:
             plan_data = _parse_json(plan_result["text"])
             steps = plan_data.get("plan", ["reply_to_user"])
-        except json.JSONDecodeError:
+        except (json.JSONDecodeError, ValueError) as e:
+            print(f"[coach] plan_parse_error: {e}")
             steps = ["reply_to_user"]
 
         if "reply_to_user" not in steps:
             steps.append("reply_to_user")
+        print(f"[coach] plan: {steps}")
 
         # Step 2: Execute plan
         proposed_action = None
@@ -566,10 +576,14 @@ class Coach:
         step_context = []
 
         for step in steps:
+            print(f"[coach] executing_step: {step}")
+
             if step == "search_corpus":
                 query = self._extract_query(messages)
+                print(f"[coach] search_query: {query[:200]}")
                 corpus_text, corpus_sources, corpus_usage = self.search_corpus(query)
                 total_usage = total_usage + corpus_usage
+                print(f"[coach] search_results: {len(corpus_sources)} sources, {len(corpus_text)} chars")
                 if corpus_text:
                     transcript_text = corpus_text
                     sources = corpus_sources
@@ -595,6 +609,7 @@ class Coach:
                 )
                 total_usage = total_usage + reply_result["usage"]
                 reply = reply_result["text"]
+                print(f"[coach] reply_len: {len(reply)} chars")
 
             elif step in STEP_PROMPTS:
                 tools = TOOL_MAP.get(step, [])
@@ -610,8 +625,11 @@ class Coach:
                     tools=tools,
                 )
                 total_usage = total_usage + step_result["usage"]
+                tool_calls = step_result.get("tool_calls", [])
+                print(f"[coach] step {step}: {len(tool_calls)} tool_calls, text: {step_result['text'][:200]}")
 
-                for tc in step_result.get("tool_calls", []):
+                for tc in tool_calls:
+                    print(f"[coach] tool_call: {tc['name']}")
                     if tc["name"] == "propose_action":
                         proposed_action = tc["input"].get("action")
                         estimated_minutes = tc["input"].get("estimated_minutes")
@@ -623,6 +641,7 @@ class Coach:
                         field_report = tc["input"]
                         step_context.append("Logged field report")
 
+        print(f"[coach] done: usage={total_usage} sources={sources} context_update={context_update} field_report={'yes' if field_report else 'no'} action={proposed_action}")
         updated_history = messages + [{"role": "assistant", "content": reply}]
         return CoachResponse(
             reply=reply, history=updated_history,
