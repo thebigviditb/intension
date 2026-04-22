@@ -258,14 +258,9 @@ Resources:
           AllowOrigins:
             - !Ref AllowedOrigin
           AllowMethods:
-            - GET
-            - POST
-            - PATCH
-            - DELETE
-            - OPTIONS
+            - "*"
           AllowHeaders:
-            - Content-Type
-            - Authorization
+            - "*"
           MaxAge: 600
 
   # --- CloudWatch Dashboard ---
