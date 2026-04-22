@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback } from 'react';
+import { useState, useRef, useCallback, forwardRef, useImperativeHandle } from 'react';
 import './ChatInput.css';
 
 const ALLOWED_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
@@ -55,13 +55,25 @@ async function processFile(file) {
     };
 }
 
-export default function ChatInput({ onSend, disabled, placeholder = "Start typing..." }) {
+const ChatInput = forwardRef(function ChatInput({ onSend, disabled, placeholder = "Start typing..." }, ref) {
     const [value, setValue] = useState('');
     const [images, setImages] = useState([]);
     const [isDragging, setIsDragging] = useState(false);
     const textareaRef = useRef(null);
     const fileInputRef = useRef(null);
     const dragCounter = useRef(0);
+
+    useImperativeHandle(ref, () => ({
+        prefill(text) {
+            setValue(text);
+            setTimeout(() => {
+                if (textareaRef.current) {
+                    textareaRef.current.focus();
+                    textareaRef.current.setSelectionRange(text.length, text.length);
+                }
+            }, 0);
+        },
+    }));
 
     const addFiles = useCallback(async (files) => {
         const valid = files.filter(f => ALLOWED_TYPES.includes(f.type));
@@ -216,4 +228,6 @@ export default function ChatInput({ onSend, disabled, placeholder = "Start typin
             </div>
         </form>
     );
-}
+});
+
+export default ChatInput;

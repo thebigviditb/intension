@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import './MessageList.css';
 
-export default function MessageList({ messages, busy, onAcceptAction }) {
+export default function MessageList({ messages, busy, onAcceptAction, onTweakAction }) {
     const endRef = useRef(null);
 
     useEffect(() => {
@@ -23,19 +23,20 @@ export default function MessageList({ messages, busy, onAcceptAction }) {
                                 ))}
                             </div>
                         )}
+                        {msg.proposedAction && (
+                            <ActionCard
+                                text={msg.proposedAction}
+                                estimatedMinutes={msg.estimatedMinutes}
+                                onAccept={onAcceptAction}
+                                onTweak={(actionText) => onTweakAction?.(actionText)}
+                            />
+                        )}
                         {msg.content && (
                             <div className={`msg ${msg.role === 'error' ? 'error' : ''}`}>
                                 {msg.content}
                             </div>
                         )}
                     </div>
-                    {msg.proposedAction && (
-                        <ActionCard
-                            text={msg.proposedAction}
-                            estimatedMinutes={msg.estimatedMinutes}
-                            onAccept={onAcceptAction}
-                        />
-                    )}
                 </div>
             ))}
             {busy && (
@@ -49,7 +50,7 @@ export default function MessageList({ messages, busy, onAcceptAction }) {
     );
 }
 
-function ActionCard({ text, estimatedMinutes, onAccept }) {
+function ActionCard({ text, estimatedMinutes, onAccept, onTweak }) {
     const [accepted, setAccepted] = useState(false);
 
     const handleAccept = async () => {
@@ -77,7 +78,9 @@ function ActionCard({ text, estimatedMinutes, onAccept }) {
                     Accept challenge
                 </button>
             )}
+            <button className="action-card-tweak" onClick={() => onTweak?.(text)}>
+                Not quite right? Ask a question or suggest a tweak &rarr;
+            </button>
         </div>
     );
 }
-

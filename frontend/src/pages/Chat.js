@@ -15,6 +15,7 @@ export default function ChatPage() {
     const chat = useChat();
     const { createAction } = useActions();
     const scrollRef = useRef(null);
+    const inputRef = useRef(null);
     const [onboarded, setOnboarded] = useState(null); // null = loading, true/false
 
     useEffect(() => {
@@ -78,6 +79,9 @@ export default function ChatPage() {
                         messages={chat.messages}
                         busy={chat.busy}
                         onAcceptAction={createAction}
+                        onTweakAction={(actionText) => {
+                            inputRef.current?.prefill(`Re: "${actionText}" — What if I `);
+                        }}
                     />
                 )}
             </div>
@@ -85,6 +89,7 @@ export default function ChatPage() {
             <div className="chat-input-area">
                 <div className="chat-input-wrap">
                     <ChatInput
+                        ref={inputRef}
                         onSend={chat.send}
                         disabled={chat.busy}
                         placeholder={chat.messages.length === 0 ? "Start typing..." : "Reply..."}
