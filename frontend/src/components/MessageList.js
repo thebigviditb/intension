@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import './MessageList.css';
 
-export default function MessageList({ messages, busy, onAcceptAction, onTweakAction }) {
+export default function MessageList({ messages, busy, onAcceptAction }) {
     const endRef = useRef(null);
 
     useEffect(() => {
@@ -34,7 +34,6 @@ export default function MessageList({ messages, busy, onAcceptAction, onTweakAct
                                 text={msg.proposedAction}
                                 estimatedMinutes={msg.estimatedMinutes}
                                 onAccept={onAcceptAction}
-                                onTweak={(actionText) => onTweakAction?.(actionText)}
                             />
                         )}
                         {msg.content && (
@@ -56,7 +55,7 @@ export default function MessageList({ messages, busy, onAcceptAction, onTweakAct
     );
 }
 
-function ActionCard({ text, estimatedMinutes, onAccept, onTweak }) {
+function ActionCard({ text, estimatedMinutes, onAccept }) {
     const [accepted, setAccepted] = useState(false);
 
     const handleAccept = async () => {
@@ -84,9 +83,6 @@ function ActionCard({ text, estimatedMinutes, onAccept, onTweak }) {
                     Accept challenge
                 </button>
             )}
-            <button className="action-card-tweak" onClick={() => onTweak?.(text)}>
-                Not quite right? Ask a question or suggest a tweak &rarr;
-            </button>
         </div>
     );
 }

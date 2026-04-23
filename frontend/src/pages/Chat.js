@@ -79,9 +79,6 @@ export default function ChatPage() {
                         messages={chat.messages}
                         busy={chat.busy}
                         onAcceptAction={createAction}
-                        onTweakAction={(actionText) => {
-                            inputRef.current?.prefill(`Re: "${actionText}" — What if I `);
-                        }}
                     />
                 )}
             </div>

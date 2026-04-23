@@ -132,21 +132,6 @@
     font-weight: 600;
 }
 
-.action-card-tweak {
-    display: block;
-    margin-top: 0.5rem;
-    background: none;
-    border: none;
-    color: var(--text-faint);
-    font-size: 0.72rem;
-    cursor: pointer;
-    padding: 0;
-    text-align: left;
-}
-
-.action-card-tweak:hover {
-    color: var(--text-muted);
-}
 
 /* Context ping */
 
