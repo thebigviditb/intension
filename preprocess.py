@@ -458,3 +458,11 @@ if __name__ == "__main__":
         print(f"\nError: {e}")
         print_cost_summary()
         raise
+
+    # Sync to Google Drive for Supermemory
+    try:
+        from sync_drive import sync as sync_drive
+        print("\nSyncing to Google Drive...")
+        sync_drive()
+    except Exception as e:
+        print(f"Drive sync skipped: {e}")
