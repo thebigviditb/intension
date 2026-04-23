@@ -73,10 +73,11 @@ def load_memory(user_id: str) -> dict:
             "last_updated": int(item.get("last_updated", 0)),
             "onboarding": item.get("onboarding", {}),
             "user_context": item.get("user_context", []),
+            "joined_at": int(item.get("joined_at", 0)),
         }
     except Exception as e:
         print(f"Failed to load memory: {e}")
-        return {"summary": "", "current_session": [], "last_updated": 0, "onboarding": {}, "user_context": []}
+        return {"summary": "", "current_session": [], "last_updated": 0, "onboarding": {}, "user_context": [], "joined_at": 0}
 
 
 def save_memory(user_id: str, summary: str, current_session: list[dict], user_context: list[str] | None = None):

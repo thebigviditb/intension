@@ -901,8 +901,8 @@ def _handle_onboard(event: dict) -> dict:
     try:
         table.update_item(
             Key={"user_id": user["user_id"]},
-            UpdateExpression="SET onboarding = :ob",
-            ExpressionAttributeValues={":ob": onboarding},
+            UpdateExpression="SET onboarding = :ob, joined_at = if_not_exists(joined_at, :ja)",
+            ExpressionAttributeValues={":ob": onboarding, ":ja": now},
         )
     except Exception as e:
         print(f"Failed to save onboarding: {e}")
@@ -978,11 +978,32 @@ def _handle_profile_snapshot(event: dict) -> dict:
         if age < 86400:  # 24 hours
             return _response(200, {"profile": cached["data"], "cached": True})
 
+    # Compute hard facts server-side
+    now = int(time.time())
+    onboarding = mem.get("onboarding", {})
+    joined_at = mem.get("joined_at", 0) or int(onboarding.get("completed_at", 0)) or now
+    weeks_since_joining = max(0, (now - joined_at) // (7 * 86400))
+
+    reports = []
+    try:
+        fr_table = get_field_reports_table()
+        if fr_table:
+            resp = fr_table.query(
+                KeyConditionExpression="user_id = :uid",
+                ExpressionAttributeValues={":uid": user_id},
+            )
+            reports = resp.get("Items", [])
+    except Exception as e:
+        print(f"Failed to load field reports for profile: {e}")
+
     # Gather all user data
-    user_data_parts = []
+    user_data_parts = [
+        f"PRE-COMPUTED FACTS (use these exactly, do not recalculate):\n"
+        f"- field_report_count: {len(reports)}\n"
+        f"- weeks_since_joining: {weeks_since_joining}"
+    ]
 
     # Onboarding
-    onboarding = mem.get("onboarding", {})
     if onboarding.get("completed"):
         user_data_parts.append(f"ONBOARDING:\n{json.dumps(onboarding, default=str)}")
 
@@ -996,28 +1017,18 @@ def _handle_profile_snapshot(event: dict) -> dict:
     if summary:
         user_data_parts.append(f"CONVERSATION HISTORY SUMMARY:\n{summary}")
 
-    # Field reports
-    try:
-        fr_table = get_field_reports_table()
-        if fr_table:
-            resp = fr_table.query(
-                KeyConditionExpression="user_id = :uid",
-                ExpressionAttributeValues={":uid": user_id},
-            )
-            reports = resp.get("Items", [])
-            if reports:
-                user_data_parts.append(f"FIELD REPORTS ({len(reports)} total):")
-                for r in reports[:20]:  # cap at 20 for token limits
-                    user_data_parts.append(json.dumps({
-                        "interaction_type": r.get("interaction_type", ""),
-                        "what_worked": r.get("what_worked", ""),
-                        "what_didnt": r.get("what_didnt", ""),
-                        "user_energy": r.get("user_energy", ""),
-                        "failure_node": r.get("failure_node", {}),
-                        "created_at": int(r.get("created_at", 0)),
-                    }, default=str))
-    except Exception as e:
-        print(f"Failed to load field reports for profile: {e}")
+    # Field reports (already loaded above)
+    if reports:
+        user_data_parts.append(f"FIELD REPORTS ({len(reports)} total):")
+        for r in reports[:20]:
+            user_data_parts.append(json.dumps({
+                "interaction_type": r.get("interaction_type", ""),
+                "what_worked": r.get("what_worked", ""),
+                "what_didnt": r.get("what_didnt", ""),
+                "user_energy": r.get("user_energy", ""),
+                "failure_node": r.get("failure_node", {}),
+                "created_at": int(r.get("created_at", 0)),
+            }, default=str))
 
     # Actions
     try:
