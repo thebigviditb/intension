@@ -123,6 +123,22 @@ Resources:
         - AttributeName: field_report_id
           KeyType: RANGE
 
+  # --- DynamoDB for reports ---
+  ReportsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: intension-reports
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: report_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: report_id
+          KeyType: HASH
+      TimeToLiveSpecification:
+        AttributeName: expires_at
+        Enabled: true
+
   # --- DynamoDB for usage tracking ---
   UsageTable:
     Type: AWS::DynamoDB::Table
@@ -220,6 +236,7 @@ Resources:
           USAGE_TABLE: !Ref UsageTable
           VISITOR_TABLE: !Ref VisitorTable
           FIELD_REPORTS_TABLE: !Ref FieldReportsTable
+          REPORTS_TABLE: !Ref ReportsTable
           COGNITO_USER_POOL_ID: !Ref UserPool
           COGNITO_CLIENT_ID: !Ref UserPoolClient
       Policies:
@@ -237,6 +254,8 @@ Resources:
             TableName: !Ref VisitorTable
         - DynamoDBCrudPolicy:
             TableName: !Ref FieldReportsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref ReportsTable
         - Statement:
             - Effect: Allow
               Action:

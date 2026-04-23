@@ -102,6 +102,101 @@
     background: var(--accent-hover);
 }
 
+/* Report button */
+
+.chat-topbar-nav.report {
+    color: var(--text-faint);
+}
+
+/* Report modal */
+
+.report-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.6);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 100;
+    padding: 1rem;
+}
+
+.report-modal {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 1.5rem;
+    max-width: 420px;
+    width: 100%;
+}
+
+.report-modal h3 {
+    font-size: 1.1rem;
+    font-weight: 600;
+    margin-bottom: 0.5rem;
+}
+
+.report-modal p {
+    font-size: 0.85rem;
+    color: var(--text-muted);
+    line-height: 1.5;
+    margin-bottom: 1rem;
+}
+
+.report-textarea {
+    width: 100%;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    color: var(--text);
+    padding: 0.6rem 0.8rem;
+    border-radius: 8px;
+    font-family: inherit;
+    font-size: 0.88rem;
+    resize: vertical;
+    outline: none;
+    margin-bottom: 1rem;
+}
+
+.report-textarea:focus {
+    border-color: var(--accent);
+}
+
+.report-textarea::placeholder {
+    color: var(--text-faint);
+}
+
+.report-actions {
+    display: flex;
+    gap: 0.5rem;
+}
+
+.report-btn {
+    padding: 0.5rem 1rem;
+    border-radius: 6px;
+    font-size: 0.82rem;
+    font-weight: 600;
+    cursor: pointer;
+    border: none;
+}
+
+.report-btn.submit {
+    background: #4a1c1c;
+    color: #e87070;
+}
+
+.report-btn.submit:hover {
+    background: #5a2222;
+}
+
+.report-btn.cancel, .report-btn.close {
+    background: var(--surface-hover);
+    color: var(--text-muted);
+}
+
+.report-btn.cancel:hover, .report-btn.close:hover {
+    color: var(--text);
+}
+
 /* Thread */
 
 .chat-thread {

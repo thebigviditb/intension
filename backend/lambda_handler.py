@@ -53,6 +53,7 @@ COGNITO_CLIENT_ID = os.environ.get("COGNITO_CLIENT_ID")
 ACTIONS_TABLE = os.environ.get("ACTIONS_TABLE")
 USAGE_TABLE = os.environ.get("USAGE_TABLE")
 FIELD_REPORTS_TABLE = os.environ.get("FIELD_REPORTS_TABLE")
+REPORTS_TABLE = os.environ.get("REPORTS_TABLE")
 AWS_REGION = os.environ.get("AWS_REGION", "us-west-2")
 
 # Bedrock pricing per 1M tokens (Sonnet 4)
@@ -947,6 +948,49 @@ def _handle_ping(event: dict) -> dict:
     return _response(200, {"visitor_id": result["visitor_id"]})
 
 
+# ---------- Report ----------
+
+def _handle_report(event: dict) -> dict:
+    user = _extract_user(event)
+    if not user:
+        return _response(401, {"error": "Sign in required."})
+    try:
+        raw = event.get("body") or "{}"
+        if event.get("isBase64Encoded"):
+            import base64 as b64
+            raw = b64.b64decode(raw).decode("utf-8")
+        data = json.loads(raw)
+    except (json.JSONDecodeError, ValueError):
+        return _response(400, {"error": "Invalid JSON body."})
+
+    reason = data.get("reason", "").strip()[:1000]
+    conversation = data.get("conversation", [])
+
+    if not REPORTS_TABLE:
+        return _response(500, {"error": "Reports not configured."})
+
+    try:
+        import uuid
+        now = int(time.time())
+        ttl = now + 7 * 86400  # 7 days
+
+        table = _get_ddb_resource().Table(REPORTS_TABLE)
+        table.put_item(Item={
+            "report_id": str(uuid.uuid4()),
+            "user_id": user["user_id"],
+            "email": user.get("email", ""),
+            "reason": reason,
+            "conversation": conversation,
+            "created_at": now,
+            "expires_at": ttl,
+        })
+    except Exception as e:
+        print(f"Failed to save report: {e}")
+        return _response(500, {"error": "Failed to save report."})
+
+    return _response(200, {"reported": True})
+
+
 # ---------- Account reset ----------
 
 def _handle_account_reset(event: dict) -> dict:
@@ -1051,6 +1095,8 @@ def handler(event: dict, context: Any) -> dict:
         return _handle_ping(event)
     elif path.endswith("/api/usage") and method == "GET":
         return _handle_usage(event)
+    elif path.endswith("/api/report") and method == "POST":
+        return _handle_report(event)
     elif path.endswith("/api/account/reset") and method == "POST":
         return _handle_account_reset(event)
     else:

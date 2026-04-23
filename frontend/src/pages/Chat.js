@@ -16,7 +16,10 @@ export default function ChatPage() {
     const { createAction } = useActions();
     const scrollRef = useRef(null);
     const inputRef = useRef(null);
-    const [onboarded, setOnboarded] = useState(null); // null = loading, true/false
+    const [onboarded, setOnboarded] = useState(null);
+    const [showReport, setShowReport] = useState(false);
+    const [reportReason, setReportReason] = useState('');
+    const [reportSent, setReportSent] = useState(false);
 
     useEffect(() => {
         if (scrollRef.current) {
@@ -57,6 +60,11 @@ export default function ChatPage() {
                     <button className="chat-topbar-nav" onClick={() => navigate('/settings')}>
                         Settings
                     </button>
+                    {chat.messages.length > 0 && (
+                        <button className="chat-topbar-nav report" onClick={() => setShowReport(true)}>
+                            Report
+                        </button>
+                    )}
                     <button className="chat-topbar-signout" onClick={() => { chat.reset(); auth.signOut(); }}>
                         Sign out
                     </button>
@@ -93,6 +101,57 @@ export default function ChatPage() {
                     />
                 </div>
             </div>
+
+            {showReport && (
+                <div className="report-backdrop" onClick={() => { setShowReport(false); setReportReason(''); setReportSent(false); }}>
+                    <div className="report-modal" onClick={e => e.stopPropagation()}>
+                        {reportSent ? (
+                            <>
+                                <h3>Report submitted</h3>
+                                <p>Thanks for letting us know. We'll review this conversation.</p>
+                                <button className="report-btn close" onClick={() => { setShowReport(false); setReportReason(''); setReportSent(false); }}>
+                                    Close
+                                </button>
+                            </>
+                        ) : (
+                            <>
+                                <h3>Report this conversation</h3>
+                                <p>This will send the current session for review. It will be automatically deleted after 7 days.</p>
+                                <textarea
+                                    className="report-textarea"
+                                    placeholder="What went wrong? (optional)"
+                                    value={reportReason}
+                                    onChange={e => setReportReason(e.target.value)}
+                                    rows={3}
+                                />
+                                <div className="report-actions">
+                                    <button className="report-btn submit" onClick={async () => {
+                                        try {
+                                            const token = await auth.getIdToken();
+                                            await fetch(`${API_BASE}/api/report`, {
+                                                method: 'POST',
+                                                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+                                                body: JSON.stringify({
+                                                    reason: reportReason,
+                                                    conversation: chat.messages.map(m => ({ role: m.role, content: m.content || '' })),
+                                                }),
+                                            });
+                                            setReportSent(true);
+                                        } catch (e) {
+                                            console.error('Report failed', e);
+                                        }
+                                    }}>
+                                        Submit report
+                                    </button>
+                                    <button className="report-btn cancel" onClick={() => { setShowReport(false); setReportReason(''); }}>
+                                        Cancel
+                                    </button>
+                                </div>
+                            </>
+                        )}
+                    </div>
+                </div>
+            )}
         </div>
     );
 }
