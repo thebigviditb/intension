@@ -6,6 +6,8 @@ on:
     paths:
       - 'backend/**'
       - 'infrastructure/**'
+      - 'data/index.json'
+      - 'data/transcripts/**'
 
 jobs:
   deploy:
@@ -47,3 +49,27 @@ jobs:
             --resolve-s3 \
             --no-confirm-changeset \
             --no-fail-on-empty-changeset
+
+      - name: Upload data to S3
+        run: |
+          BUCKET=$(aws cloudformation describe-stacks \
+            --stack-name intension \
+            --region us-west-2 \
+            --query "Stacks[0].Outputs[?OutputKey=='DataBucketName'].OutputValue" \
+            --output text)
+          if [ -f data/index.json ]; then
+            aws s3 cp data/index.json "s3://$BUCKET/index.json"
+          fi
+          if [ -d data/transcripts ]; then
+            aws s3 sync data/transcripts/ "s3://$BUCKET/transcripts/"
+          fi
+
+      - name: Sync to Google Drive
+        if: ${{ secrets.GOOGLE_DRIVE_TOKEN != '' }}
+        env:
+          GOOGLE_DRIVE_TOKEN: ${{ secrets.GOOGLE_DRIVE_TOKEN }}
+        run: |
+          pip install google-api-python-client google-auth-oauthlib
+          mkdir -p data
+          echo "$GOOGLE_DRIVE_TOKEN" > data/drive_token.json
+          python sync_drive.py
