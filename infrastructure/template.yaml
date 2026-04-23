@@ -19,6 +19,11 @@ Parameters:
   RateLimitPerDayAuth:
     Type: String
     Default: "500"
+  SupermemoryApiKey:
+    Type: String
+    NoEcho: true
+    Default: ""
+    Description: Supermemory API key for RAG context handling
 
 Globals:
   Function:
@@ -237,6 +242,7 @@ Resources:
           VISITOR_TABLE: !Ref VisitorTable
           FIELD_REPORTS_TABLE: !Ref FieldReportsTable
           REPORTS_TABLE: !Ref ReportsTable
+          SUPERMEMORY_API_KEY: !Ref SupermemoryApiKey
           COGNITO_USER_POOL_ID: !Ref UserPool
           COGNITO_CLIENT_ID: !Ref UserPoolClient
       Policies:
