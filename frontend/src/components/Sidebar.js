@@ -56,7 +56,7 @@ export default function Sidebar({ onNewChat, onLoadConversation, isOpen, onClose
             <aside className={`sidebar ${isOpen ? 'open' : ''}`}>
                 <div className="sidebar-brand">
                     <span className="sidebar-brand-dot" />
-                    Intension
+                    InTension
                 </div>
 
                 <button className="sidebar-btn primary" onClick={() => { onNewChat(); onClose(); }}>

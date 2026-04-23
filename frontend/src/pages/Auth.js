@@ -95,7 +95,7 @@ export default function AuthPage() {
             <div className="auth-card">
                 <div className="auth-brand">
                     <span className="auth-brand-dot" />
-                    Intension
+                    InTension
                 </div>
 
                 {mode === 'signin' && (

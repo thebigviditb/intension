@@ -51,7 +51,7 @@ export default function ChatPage() {
             <header className="chat-topbar">
                 <div className="chat-topbar-brand">
                     <span className="chat-topbar-dot" />
-                    Intension
+                    InTension
                 </div>
                 <div className="chat-topbar-right">
                     <button className="chat-topbar-nav" onClick={() => navigate('/actions')}>

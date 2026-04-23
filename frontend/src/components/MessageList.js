@@ -14,7 +14,7 @@ export default function MessageList({ messages, busy, onAcceptAction }) {
                 <div key={i}>
                     <div className={`msg-row ${msg.role}`}>
                         {msg.role === 'assistant' && (
-                            <div className="msg-role">Intension</div>
+                            <div className="msg-role">INTENSION</div>
                         )}
                         {msg.images && msg.images.length > 0 && (
                             <div className="msg-images">
@@ -46,7 +46,7 @@ export default function MessageList({ messages, busy, onAcceptAction }) {
             ))}
             {busy && (
                 <div className="msg-row assistant">
-                    <div className="msg-role">Intension</div>
+                    <div className="msg-role">INTENSION</div>
                     <div className="msg typing">Thinking...</div>
                 </div>
             )}
