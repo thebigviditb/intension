@@ -392,20 +392,21 @@ class Coach:
             sm = Supermemory(api_key=os.environ.get("SUPERMEMORY_API_KEY", ""))
 
             print(f"[search] querying supermemory: {query[:200]}")
-            results = sm.search(q=query, limit=5)
+            results = sm.search.execute(q=query, limit=5, only_matching_chunks=True)
 
             chunks = []
             sources = []
             for r in results.results:
-                content = r.get("content", r.get("memory", ""))
-                title = r.get("title", r.get("source", "Unknown"))
-                if content:
-                    chunks.append(f"## {title}\n\n{content}")
-                    if title not in sources:
-                        sources.append(title)
+                title = r.title or "Unknown"
+                # Collect relevant chunks from this result
+                for chunk in r.chunks:
+                    if chunk.is_relevant and chunk.content:
+                        chunks.append(f"## {title}\n\n{chunk.content}")
+                if title not in sources and r.chunks:
+                    sources.append(title)
 
             transcript_text = "\n\n---\n\n".join(chunks) if chunks else ""
-            print(f"[search] found {len(chunks)} results from supermemory")
+            print(f"[search] found {len(chunks)} chunks from {len(sources)} sources via supermemory")
             return transcript_text, sources, LLMUsage()
 
         except Exception as e:
