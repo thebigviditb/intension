@@ -925,6 +925,154 @@ def _handle_get_profile(event: dict) -> dict:
     })
 
 
+# ---------- Profile snapshot ----------
+
+PROFILE_SNAPSHOT_PROMPT = """You are generating a coaching profile snapshot for a dating coach app.
+
+Given all available data about this user, generate a JSON profile with these sections:
+
+{{
+  "header": {{
+    "field_report_count": <int>,
+    "weeks_since_joining": <int>
+  }},
+  "where_you_are": "<2-3 sentences in second person, direct tone, specific to their patterns>",
+  "whats_working": ["<strength tag>", ...],
+  "sticking_points": [
+    {{"title": "<name>", "description": "<1-2 sentences>", "frequency": <count of field reports showing this>}}
+  ],
+  "progression": [
+    {{"skill": "<name>", "level": "<one of: mostly_gone, in_progress, just_starting>", "label": "<short description>"}}
+  ],
+  "context": {{
+    "dating_context": "<from onboarding>",
+    "goal": "<from onboarding>",
+    "most_active_environment": "<inferred from field reports>",
+    "member_since": "<from first_seen or onboarding date>"
+  }},
+  "focus_next": "<1-2 sentence observation connecting to most pressing sticking point>"
+}}
+
+Rules:
+- Only include sticking_points that actually appear in field reports. Max 3, ordered by frequency.
+- Only include progression skills revealed by the data. Don't force entries.
+- whats_working should be 3-5 tags inferred from positive patterns.
+- Write like a coach, not a dashboard. Second person, direct.
+- If data is sparse, keep sections short rather than inventing.
+
+Return ONLY the JSON object."""
+
+
+def _handle_profile_snapshot(event: dict) -> dict:
+    user = _extract_user(event)
+    if not user:
+        return _response(401, {"error": "Sign in required."})
+
+    user_id = user["user_id"]
+
+    # Check cache
+    mem = memory.load_memory(user_id)
+    cached = mem.get("profile_cache", {})
+    if cached.get("generated_at"):
+        age = int(time.time()) - int(cached["generated_at"])
+        if age < 86400:  # 24 hours
+            return _response(200, {"profile": cached["data"], "cached": True})
+
+    # Gather all user data
+    user_data_parts = []
+
+    # Onboarding
+    onboarding = mem.get("onboarding", {})
+    if onboarding.get("completed"):
+        user_data_parts.append(f"ONBOARDING:\n{json.dumps(onboarding, default=str)}")
+
+    # User context
+    user_context = mem.get("user_context", [])
+    if user_context:
+        user_data_parts.append("USER CONTEXT FACTS:\n" + "\n".join(f"- {f}" for f in user_context))
+
+    # Summary
+    summary = mem.get("summary", "")
+    if summary:
+        user_data_parts.append(f"CONVERSATION HISTORY SUMMARY:\n{summary}")
+
+    # Field reports
+    try:
+        fr_table = get_field_reports_table()
+        if fr_table:
+            resp = fr_table.query(
+                KeyConditionExpression="user_id = :uid",
+                ExpressionAttributeValues={":uid": user_id},
+            )
+            reports = resp.get("Items", [])
+            if reports:
+                user_data_parts.append(f"FIELD REPORTS ({len(reports)} total):")
+                for r in reports[:20]:  # cap at 20 for token limits
+                    user_data_parts.append(json.dumps({
+                        "interaction_type": r.get("interaction_type", ""),
+                        "what_worked": r.get("what_worked", ""),
+                        "what_didnt": r.get("what_didnt", ""),
+                        "user_energy": r.get("user_energy", ""),
+                        "failure_node": r.get("failure_node", {}),
+                        "created_at": int(r.get("created_at", 0)),
+                    }, default=str))
+    except Exception as e:
+        print(f"Failed to load field reports for profile: {e}")
+
+    # Actions
+    try:
+        actions_table = get_actions_table()
+        if actions_table:
+            resp = actions_table.query(
+                KeyConditionExpression="user_id = :uid",
+                ExpressionAttributeValues={":uid": user_id},
+            )
+            actions = resp.get("Items", [])
+            if actions:
+                user_data_parts.append(f"ACTIONS ({len(actions)} total):")
+                for a in actions:
+                    user_data_parts.append(f"- [{a.get('status', '')}] {a.get('text', '')}")
+    except Exception as e:
+        print(f"Failed to load actions for profile: {e}")
+
+    if not user_data_parts:
+        return _response(200, {"profile": None, "reason": "No data available yet."})
+
+    # Generate with Claude
+    try:
+        from backend.coach import _call_llm, _create_client, _parse_json
+        llm_client = _create_client()
+        result = _call_llm(
+            llm_client,
+            system=PROFILE_SNAPSHOT_PROMPT,
+            messages=[{"role": "user", "content": "\n\n".join(user_data_parts)}],
+            max_tokens=2048,
+        )
+
+        profile_data = _parse_json(result["text"])
+
+        # Cache it
+        try:
+            table = memory._get_memory_table()
+            if table:
+                table.update_item(
+                    Key={"user_id": user_id},
+                    UpdateExpression="SET profile_cache = :pc",
+                    ExpressionAttributeValues={":pc": {
+                        "data": profile_data,
+                        "generated_at": int(time.time()),
+                    }},
+                )
+        except Exception as e:
+            print(f"Failed to cache profile: {e}")
+
+        return _response(200, {"profile": profile_data, "cached": False})
+
+    except Exception as e:
+        print(f"Failed to generate profile snapshot: {e}")
+        return _response(500, {"error": "Failed to generate profile."})
+
+
 # ---------- Ping (anonymous session tracking) ----------
 
 def _handle_ping(event: dict) -> dict:
@@ -1089,6 +1237,8 @@ def handler(event: dict, context: Any) -> dict:
         return _handle_delete_action(event)
     elif path.endswith("/api/onboard") and method == "POST":
         return _handle_onboard(event)
+    elif path.endswith("/api/profile/snapshot") and method == "GET":
+        return _handle_profile_snapshot(event)
     elif path.endswith("/api/profile") and method == "GET":
         return _handle_get_profile(event)
     elif path.endswith("/api/ping") and method == "POST":

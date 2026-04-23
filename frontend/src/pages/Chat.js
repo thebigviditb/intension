@@ -54,6 +54,9 @@ export default function ChatPage() {
                     InTension
                 </div>
                 <div className="chat-topbar-right">
+                    <button className="chat-topbar-nav" onClick={() => navigate('/profile')}>
+                        Profile
+                    </button>
                     <button className="chat-topbar-nav" onClick={() => navigate('/actions')}>
                         Actions
                     </button>
