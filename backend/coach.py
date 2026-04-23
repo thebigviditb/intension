@@ -36,7 +36,11 @@ describes a real interaction with enough detail to analyze: who they talked to, 
 happened, how it went. Does NOT need to be a perfect recounting. If the user describes \
 an approach, a date, a text exchange, or any real social interaction, log it.
 - "update_user_context" — save a meaningful personal detail not already in KNOWN USER FACTS.
-- "create_action" — suggest a concrete next step for the user.
+- "create_action" — suggest a concrete next step for the user. Include this whenever \
+the conversation has reached a point where you're giving actionable advice. If you're \
+telling the user to do something (approach more, change their mindset, try a technique), \
+pair it with a create_action. Most conversations that involve search_corpus should also \
+include create_action.
 - "reply_to_user" — generate the text response (always last).
 
 If the message is too vague to act on, plan only ["reply_to_user"] and ask a clarifying question.
