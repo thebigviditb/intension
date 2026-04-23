@@ -1,0 +1,49 @@
+name: Deploy Backend
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'backend/**'
+      - 'infrastructure/**'
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+
+      - uses: aws-actions/setup-sam@v2
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: us-west-2
+
+      - name: Assemble Lambda package
+        run: |
+          mkdir -p lambda_pkg/backend
+          cp backend/__init__.py backend/coach.py backend/lambda_handler.py backend/memory.py backend/analytics.py lambda_pkg/backend/
+          cp backend/requirements.txt lambda_pkg/requirements.txt
+
+      - name: Build
+        run: |
+          cd infrastructure
+          sam build --template-file template.yaml --build-dir .aws-sam/build
+
+      - name: Deploy
+        run: |
+          cd infrastructure
+          sam deploy \
+            --template-file .aws-sam/build/template.yaml \
+            --stack-name intension \
+            --region us-west-2 \
+            --capabilities CAPABILITY_IAM \
+            --resolve-s3 \
+            --no-confirm-changeset \
+            --no-fail-on-empty-changeset
