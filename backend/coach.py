@@ -379,16 +379,43 @@ class Coach:
             lines.append("")
         return "\n".join(lines)
 
-    # ---------- search_corpus (replaces Route + Navigate) ----------
+    # ---------- search_corpus (via Supermemory) ----------
 
     def search_corpus(self, query: str) -> tuple[str, list[str], LLMUsage]:
         """
-        Search the corpus for relevant transcript chunks.
+        Search the corpus via Supermemory.
         Returns (transcript_text, source_titles, usage).
+        Zero LLM token usage — Supermemory handles retrieval.
         """
+        try:
+            from supermemory import Supermemory
+            sm = Supermemory(api_key=os.environ.get("SUPERMEMORY_API_KEY", ""))
+
+            print(f"[search] querying supermemory: {query[:200]}")
+            results = sm.search(q=query, limit=5)
+
+            chunks = []
+            sources = []
+            for r in results.results:
+                content = r.get("content", r.get("memory", ""))
+                title = r.get("title", r.get("source", "Unknown"))
+                if content:
+                    chunks.append(f"## {title}\n\n{content}")
+                    if title not in sources:
+                        sources.append(title)
+
+            transcript_text = "\n\n---\n\n".join(chunks) if chunks else ""
+            print(f"[search] found {len(chunks)} results from supermemory")
+            return transcript_text, sources, LLMUsage()
+
+        except Exception as e:
+            print(f"[search] supermemory error: {e}, falling back to index search")
+            return self._search_corpus_fallback(query)
+
+    def _search_corpus_fallback(self, query: str) -> tuple[str, list[str], LLMUsage]:
+        """Fallback: search via LLM + index.json if Supermemory is unavailable."""
         total_usage = LLMUsage()
 
-        # Step 1: Find matching videos
         result = _call_llm(
             self.client,
             system=SEARCH_SYSTEM.format(index=self._format_index()),
@@ -397,7 +424,6 @@ class Coach:
         )
         total_usage = total_usage + result["usage"]
 
-        print(f"[search] raw_result: {result['text'][:300]}")
         try:
             video_ids = _parse_json(result["text"])
             if not isinstance(video_ids, list):
@@ -408,50 +434,13 @@ class Coach:
         if not video_ids:
             return "", [], total_usage
 
-        # Step 2: Navigate sections for matched videos
-        sectioned = [vid for vid in video_ids if self._has_sections(vid)]
-        unsectioned = [vid for vid in video_ids if not self._has_sections(vid)]
         chunks = []
-
-        for vid in unsectioned:
+        for vid in video_ids:
             entry = self._get_entry(vid)
             if entry:
                 transcript = self._load_transcript(entry["transcript_file"])
                 chunks.append({"title": entry["title"], "text": transcript})
 
-        if sectioned:
-            sections_text = self._format_sections_for_nav(sectioned)
-            nav_result = _call_llm(
-                self.client,
-                system=NAVIGATE_SYSTEM.format(sections=sections_text),
-                messages=[{"role": "user", "content": f"User's situation: {query}"}],
-                max_tokens=512,
-            )
-            total_usage = total_usage + nav_result["usage"]
-
-            try:
-                selected = _parse_json(nav_result["text"])
-                if isinstance(selected, list):
-                    for sel in selected[:3]:
-                        vid = sel.get("video_id")
-                        sid = sel.get("id")
-                        if not vid or not sid:
-                            continue
-                        found = self._find_section_by_id(vid, sid)
-                        if not found:
-                            continue
-                        title, char_start, char_end = found
-                        entry = self._get_entry(vid)
-                        text = self._load_transcript(entry["transcript_file"])[char_start:char_end]
-                        chunks.append({"title": f"{entry['title']} - {title}" if entry else title, "text": text})
-            except json.JSONDecodeError:
-                for vid in sectioned:
-                    entry = self._get_entry(vid)
-                    if entry:
-                        transcript = self._load_transcript(entry["transcript_file"])
-                        chunks.append({"title": entry["title"], "text": transcript})
-
-        # Format
         transcript_text = "\n\n---\n\n".join(f"## {c['title']}\n\n{c['text']}" for c in chunks) if chunks else ""
         sources = [self._get_entry(vid)["title"] for vid in video_ids if self._get_entry(vid)]
         return transcript_text, sources, total_usage
