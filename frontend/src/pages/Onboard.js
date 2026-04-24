@@ -98,7 +98,7 @@ export default function OnboardPage() {
                     goal_other: goalOther,
                 }),
             });
-            if (res.ok) {
+            if (res.ok || res.status === 409) {
                 navigate('/', { replace: true });
             } else {
                 const data = await res.json();

@@ -41,7 +41,7 @@ export default function ChatPage() {
                     setOnboarded(!!data.onboarding?.completed);
                 }
             } catch (e) {
-                setOnboarded(false);
+                setOnboarded(null);
             }
         })();
     }, [auth]);
