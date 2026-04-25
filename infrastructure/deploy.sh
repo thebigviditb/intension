@@ -5,9 +5,10 @@ set -euo pipefail
 # Intension deploy script
 #
 # Usage:
-#   ./infrastructure/deploy.sh                  # deploy backend
-#   ./infrastructure/deploy.sh --frontend       # deploy frontend to S3
-#   ./infrastructure/deploy.sh --all            # deploy both
+#   ./infrastructure/deploy.sh --stage prod                # deploy backend (prod)
+#   ./infrastructure/deploy.sh --stage staging              # deploy backend (staging)
+#   ./infrastructure/deploy.sh --stage prod --frontend      # deploy frontend to S3
+#   ./infrastructure/deploy.sh --stage staging --all        # deploy both (staging)
 #
 # Prerequisites:
 #   - AWS CLI configured (aws configure)
@@ -15,9 +16,53 @@ set -euo pipefail
 #   - Bedrock model access enabled for Claude in your AWS region
 #
 
+# Parse flags
+STAGE=""
+ALLOWED_ORIGIN=""
+ACTION=""
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --stage)
+            STAGE="$2"
+            shift 2
+            ;;
+        --origin)
+            ALLOWED_ORIGIN="$2"
+            shift 2
+            ;;
+        *)
+            ACTION="$1"
+            shift
+            ;;
+    esac
+done
+
+if [ -z "$STAGE" ]; then
+    echo "Error: --stage is required (prod or staging)" >&2
+    exit 1
+fi
+
+if [[ "$STAGE" != "prod" && "$STAGE" != "staging" ]]; then
+    echo "Error: --stage must be 'prod' or 'staging'" >&2
+    exit 1
+fi
+
+# Set defaults based on stage
+if [ -z "$ALLOWED_ORIGIN" ]; then
+    if [ "$STAGE" = "staging" ]; then
+        ALLOWED_ORIGIN="https://staging.intensionapp.com"
+    else
+        ALLOWED_ORIGIN="https://www.intensionapp.com"
+    fi
+fi
+
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
-STACK_NAME="intension"
+if [ "$STAGE" = "prod" ]; then
+    STACK_NAME="intension"
+else
+    STACK_NAME="intension-${STAGE}"
+fi
 REGION="${AWS_REGION:-us-west-2}"
 S3_BUCKET="intension-frontend-$(aws sts get-caller-identity --query Account --output text)"
 FRONTEND_DIR="$PROJECT_DIR/frontend"
@@ -65,14 +110,30 @@ deploy_backend() {
         --template-file template.yaml \
         --build-dir .aws-sam/build
 
-    log "Deploying to AWS ($REGION)..."
+    log "Deploying to AWS ($REGION) [stage=$STAGE]..."
     sam deploy \
         --template-file .aws-sam/build/template.yaml \
         --stack-name "$STACK_NAME" \
         --region "$REGION" \
         --capabilities CAPABILITY_IAM \
         --resolve-s3 \
-        --no-confirm-changeset
+        --no-confirm-changeset \
+        --parameter-overrides Stage="$STAGE" AllowedOrigin="$ALLOWED_ORIGIN"
+
+    # Enable termination protection and stack policy for prod
+    if [ "$STAGE" = "prod" ]; then
+        log "Enabling termination protection..."
+        aws cloudformation update-termination-protection \
+            --enable-termination-protection \
+            --stack-name "$STACK_NAME" \
+            --region "$REGION"
+
+        log "Setting stack policy (blocks Replace/Delete on stateful resources)..."
+        aws cloudformation set-stack-policy \
+            --stack-name "$STACK_NAME" \
+            --region "$REGION" \
+            --stack-policy-body file://"$SCRIPT_DIR/stack-policy.json"
+    fi
 
     # Get the API URL from stack outputs
     API_URL=$(aws cloudformation describe-stacks \
@@ -151,7 +212,15 @@ deploy_frontend() {
 
 teardown() {
     log "Tearing down stack '$STACK_NAME'..."
-    warn "This will delete Lambda, API Gateway, and DynamoDB table."
+    warn "This will delete Lambda and the CloudFormation stack."
+    warn "DynamoDB tables, S3 bucket, and Cognito user pool will be RETAINED (DeletionPolicy: Retain)."
+    if [ "$STAGE" = "prod" ]; then
+        warn "Prod has termination protection enabled. Disabling it first..."
+        aws cloudformation update-termination-protection \
+            --no-enable-termination-protection \
+            --stack-name "$STACK_NAME" \
+            --region "$REGION"
+    fi
     read -p "Are you sure? (y/N) " -n 1 -r
     echo
     if [[ $REPLY =~ ^[Yy]$ ]]; then
@@ -166,7 +235,7 @@ teardown() {
 
 check_prereqs
 
-case "${1:-}" in
+case "${ACTION:-}" in
     --frontend)
         deploy_frontend
         ;;
