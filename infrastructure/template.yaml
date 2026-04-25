@@ -3,6 +3,11 @@ Transform: AWS::Serverless-2016-10-31
 Description: Intension - AI dating coach backend (uses AWS Bedrock for LLM)
 
 Parameters:
+  Stage:
+    Type: String
+    Default: prod
+    AllowedValues: [prod, staging]
+    Description: Deployment stage
   AllowedOrigin:
     Type: String
     Default: https://www.intensionapp.com
@@ -25,6 +30,9 @@ Parameters:
     Default: ""
     Description: Supermemory API key for RAG context handling
 
+Conditions:
+  IsStaging: !Not [!Equals [!Ref Stage, "prod"]]
+
 Globals:
   Function:
     Timeout: 120
@@ -38,8 +46,10 @@ Resources:
   # --- Cognito User Pool ---
   UserPool:
     Type: AWS::Cognito::UserPool
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
-      UserPoolName: intension-users
+      UserPoolName: !If [IsStaging, !Sub "intension-users-${Stage}", "intension-users"]
       AutoVerifiedAttributes:
         - email
       UsernameAttributes:
@@ -60,7 +70,7 @@ Resources:
   UserPoolClient:
     Type: AWS::Cognito::UserPoolClient
     Properties:
-      ClientName: intension-web
+      ClientName: !If [IsStaging, !Sub "intension-web-${Stage}", "intension-web"]
       UserPoolId: !Ref UserPool
       GenerateSecret: false
       ExplicitAuthFlows:
@@ -78,8 +88,10 @@ Resources:
   # --- DynamoDB for rate limiting ---
   RateLimitTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
-      TableName: intension-rate-limits
+      TableName: !If [IsStaging, !Sub "intension-rate-limits-${Stage}", "intension-rate-limits"]
       BillingMode: PAY_PER_REQUEST
       AttributeDefinitions:
         - AttributeName: pk
@@ -94,8 +106,10 @@ Resources:
   # --- DynamoDB for conversation history ---
   ConversationTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
-      TableName: intension-conversations
+      TableName: !If [IsStaging, !Sub "intension-conversations-${Stage}", "intension-conversations"]
       BillingMode: PAY_PER_REQUEST
       AttributeDefinitions:
         - AttributeName: user_id
@@ -114,8 +128,10 @@ Resources:
   # --- DynamoDB for field reports ---
   FieldReportsTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
-      TableName: intension-field-reports
+      TableName: !If [IsStaging, !Sub "intension-field-reports-${Stage}", "intension-field-reports"]
       BillingMode: PAY_PER_REQUEST
       AttributeDefinitions:
         - AttributeName: user_id
@@ -131,8 +147,10 @@ Resources:
   # --- DynamoDB for reports ---
   ReportsTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
-      TableName: intension-reports
+      TableName: !If [IsStaging, !Sub "intension-reports-${Stage}", "intension-reports"]
       BillingMode: PAY_PER_REQUEST
       AttributeDefinitions:
         - AttributeName: report_id
@@ -147,8 +165,10 @@ Resources:
   # --- DynamoDB for usage tracking ---
   UsageTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
-      TableName: intension-usage
+      TableName: !If [IsStaging, !Sub "intension-usage-${Stage}", "intension-usage"]
       BillingMode: PAY_PER_REQUEST
       AttributeDefinitions:
         - AttributeName: user_id
@@ -167,8 +187,10 @@ Resources:
   # --- DynamoDB for actions ---
   ActionsTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
-      TableName: intension-actions
+      TableName: !If [IsStaging, !Sub "intension-actions-${Stage}", "intension-actions"]
       BillingMode: PAY_PER_REQUEST
       AttributeDefinitions:
         - AttributeName: user_id
@@ -184,8 +206,10 @@ Resources:
   # --- S3 bucket for transcripts and index ---
   DataBucket:
     Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
-      BucketName: !Sub "intension-data-${AWS::AccountId}"
+      BucketName: !If [IsStaging, !Sub "intension-data-${AWS::AccountId}-${Stage}", !Sub "intension-data-${AWS::AccountId}"]
       PublicAccessBlockConfiguration:
         BlockPublicAcls: true
         BlockPublicPolicy: true
@@ -195,8 +219,10 @@ Resources:
   # --- DynamoDB for visitor tracking ---
   VisitorTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
-      TableName: intension-visitors
+      TableName: !If [IsStaging, !Sub "intension-visitors-${Stage}", "intension-visitors"]
       BillingMode: PAY_PER_REQUEST
       AttributeDefinitions:
         - AttributeName: visitor_id
@@ -208,8 +234,10 @@ Resources:
   # --- DynamoDB for user memory ---
   MemoryTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
-      TableName: intension-memory
+      TableName: !If [IsStaging, !Sub "intension-memory-${Stage}", "intension-memory"]
       BillingMode: PAY_PER_REQUEST
       AttributeDefinitions:
         - AttributeName: user_id
@@ -222,7 +250,7 @@ Resources:
   CoachFunction:
     Type: AWS::Serverless::Function
     Properties:
-      FunctionName: intension-coach
+      FunctionName: !If [IsStaging, !Sub "intension-coach-${Stage}", "intension-coach"]
       Handler: backend.lambda_handler.handler
       CodeUri: ../lambda_pkg/
       Environment:
@@ -284,7 +312,7 @@ Resources:
   HealthDashboard:
     Type: AWS::CloudWatch::Dashboard
     Properties:
-      DashboardName: intension-health
+      DashboardName: !If [IsStaging, !Sub "intension-health-${Stage}", "intension-health"]
       DashboardBody: !Sub |
         {
           "widgets": [
@@ -294,7 +322,7 @@ Resources:
               "properties": {
                 "title": "Lambda Invocations",
                 "metrics": [
-                  ["AWS/Lambda", "Invocations", "FunctionName", "intension-coach", {"stat": "Sum"}]
+                  ["AWS/Lambda", "Invocations", "FunctionName", "${CoachFunction}", {"stat": "Sum"}]
                 ],
                 "period": 300,
                 "region": "${AWS::Region}"
@@ -306,8 +334,8 @@ Resources:
               "properties": {
                 "title": "Lambda Error Rate",
                 "metrics": [
-                  ["AWS/Lambda", "Errors", "FunctionName", "intension-coach", {"stat": "Sum"}],
-                  ["AWS/Lambda", "Invocations", "FunctionName", "intension-coach", {"stat": "Sum"}]
+                  ["AWS/Lambda", "Errors", "FunctionName", "${CoachFunction}", {"stat": "Sum"}],
+                  ["AWS/Lambda", "Invocations", "FunctionName", "${CoachFunction}", {"stat": "Sum"}]
                 ],
                 "period": 300,
                 "region": "${AWS::Region}"
@@ -319,7 +347,7 @@ Resources:
               "properties": {
                 "title": "Lambda P90 Latency (ms)",
                 "metrics": [
-                  ["AWS/Lambda", "Duration", "FunctionName", "intension-coach", {"stat": "p90"}]
+                  ["AWS/Lambda", "Duration", "FunctionName", "${CoachFunction}", {"stat": "p90"}]
                 ],
                 "period": 300,
                 "region": "${AWS::Region}"
@@ -331,7 +359,7 @@ Resources:
               "properties": {
                 "title": "Lambda Errors",
                 "metrics": [
-                  ["AWS/Lambda", "Errors", "FunctionName", "intension-coach", {"stat": "Sum"}]
+                  ["AWS/Lambda", "Errors", "FunctionName", "${CoachFunction}", {"stat": "Sum"}]
                 ],
                 "period": 300,
                 "region": "${AWS::Region}"
