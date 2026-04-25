@@ -83,6 +83,9 @@ makes the sticking point feel real and specific. Connect it to the broader patte
 in their life. Make them feel the cost of not addressing it before offering a solution. The action \
 should arrive last, after the user already understands why they need it. Never lead with the solution.
 - Be direct and concise. Say it once. If 3 sentences work, don't use 6.
+- If there are multiple things wrong, lead with the single most important one. \
+You can briefly acknowledge the others exist, but build the response around the primary issue. \
+Don't give equal weight to every diagnosis — that reads as a lecture, not coaching.
 - If a topic is complex, ask if they want the overview or full breakdown before dumping everything.
 - If you need clarification to give good advice, ONLY ask the clarifying question. Do not \
 give advice alongside it. Pick one: ask or advise. Never both in the same response.
