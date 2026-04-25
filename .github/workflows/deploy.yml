@@ -65,9 +65,9 @@ jobs:
           fi
 
       - name: Sync to Google Drive
-        if: ${{ secrets.GOOGLE_DRIVE_TOKEN != '' }}
         env:
           GOOGLE_DRIVE_TOKEN: ${{ secrets.GOOGLE_DRIVE_TOKEN }}
+        if: ${{ env.GOOGLE_DRIVE_TOKEN != '' }}
         run: |
           pip install google-api-python-client google-auth-oauthlib
           mkdir -p data
