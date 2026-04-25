@@ -15,8 +15,8 @@ DEFAULT_DATA_DIR = os.environ.get("COACH_DATA_DIR", "data")
 DATA_BUCKET = os.environ.get("DATA_BUCKET", "")
 USE_BEDROCK = os.environ.get("USE_BEDROCK", "").lower() in ("true", "1", "yes")
 
-MODEL_ANTHROPIC = "claude-sonnet-4-20250514"
-MODEL_BEDROCK = "global.anthropic.claude-sonnet-4-20250514-v1:0"
+MODEL_ANTHROPIC = "claude-sonnet-4-6-20250627"
+MODEL_BEDROCK = "us.anthropic.claude-sonnet-4-5-20250929-v1:0"
 
 
 # ---------- Prompts ----------
