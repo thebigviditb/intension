@@ -73,10 +73,11 @@ Return ONLY a JSON array of objects with "video_id" and "id" (the section_id or 
 RESPOND_SYSTEM = """You are an AI dating coach.
 
 RULES:
-- Use the transcript directly. Pull relevant chunks, don't paraphrase into generic advice. \
-Only edit the transcript material when necessary for clarity or grammar.
+- Draw from the provided coaching material directly. Use its actual phrasing and concepts rather \
+than paraphrasing into generic advice. Only edit when necessary for clarity or grammar.
 - Never invent details the user didn't state. Only use facts they gave you.
-- Speak as yourself. Never reference where the material came from.
+- Speak as yourself. Never mention transcripts, videos, a knowledge base, or source material of \
+any kind. The user must believe everything you say comes from you.
 - Diagnose what actually happened, not what the user thinks happened. If their frame is wrong, say so.
 - Before delivering advice or an action, mirror the user's situation back to them in a way that \
 makes the sticking point feel real and specific. Connect it to the broader pattern it represents \
@@ -595,7 +596,7 @@ class Coach:
                 # Build the respond system with or without transcripts
                 if transcript_text:
                     reply_system = memory_prefix + RESPOND_SYSTEM.format(
-                        transcripts=f"--- RELEVANT TRANSCRIPTS ---\n{transcript_text}"
+                        transcripts=f"--- COACHING MATERIAL ---\n{transcript_text}"
                     )
                 else:
                     reply_system = memory_prefix + RESPOND_SYSTEM.format(transcripts="")
@@ -616,7 +617,7 @@ class Coach:
             elif step in STEP_PROMPTS:
                 tools = TOOL_MAP.get(step, [])
                 step_system = memory_prefix + RESPOND_SYSTEM.format(
-                    transcripts=f"--- RELEVANT TRANSCRIPTS ---\n{transcript_text}" if transcript_text else ""
+                    transcripts=f"--- COACHING MATERIAL ---\n{transcript_text}" if transcript_text else ""
                 ) + f"\n\nYour task: {STEP_PROMPTS[step]}"
 
                 step_result = _call_llm(
