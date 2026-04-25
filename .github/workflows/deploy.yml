@@ -1,6 +1,7 @@
 name: Deploy Backend
 
 on:
+  workflow_dispatch:
   push:
     branches: [main]
     paths:
@@ -8,6 +9,7 @@ on:
       - 'infrastructure/**'
       - 'data/index.json'
       - 'data/transcripts/**'
+      - '.github/workflows/deploy.yml'
 
 jobs:
   deploy:
