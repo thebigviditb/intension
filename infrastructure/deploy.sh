@@ -67,6 +67,17 @@ REGION="${AWS_REGION:-us-west-2}"
 S3_BUCKET="intension-frontend-$(aws sts get-caller-identity --query Account --output text)"
 FRONTEND_DIR="$PROJECT_DIR/frontend"
 
+# Amplify app IDs
+AMPLIFY_APP_ID_PROD="d3u68mfi5tse72"
+AMPLIFY_APP_ID_STAGING="dc4ewfkd6jkaq"
+if [ "$STAGE" = "prod" ]; then
+    AMPLIFY_APP_ID="$AMPLIFY_APP_ID_PROD"
+    AMPLIFY_BRANCH="main"
+else
+    AMPLIFY_APP_ID="$AMPLIFY_APP_ID_STAGING"
+    AMPLIFY_BRANCH="staging"
+fi
+
 RED='\033[0;31m'
 GREEN='\033[0;32m'
 YELLOW='\033[0;33m'
@@ -118,7 +129,8 @@ deploy_backend() {
         --capabilities CAPABILITY_IAM \
         --resolve-s3 \
         --no-confirm-changeset \
-        --parameter-overrides Stage="$STAGE" AllowedOrigin="$ALLOWED_ORIGIN"
+        --parameter-overrides Stage="$STAGE" AllowedOrigin="$ALLOWED_ORIGIN" \
+            $([ "$STAGE" != "prod" ] && echo "ProdDataBucket=intension-data-$(aws sts get-caller-identity --query Account --output text)" || echo "")
 
     # Enable termination protection and stack policy for prod
     if [ "$STAGE" = "prod" ]; then
@@ -150,13 +162,12 @@ deploy_backend() {
 # ---------- Frontend ----------
 
 deploy_frontend() {
-    log "Deploying frontend..."
+    log "Deploying frontend to Amplify (stage=$STAGE)..."
 
-    # Read API URL from last backend deploy
+    # Get API URL and Cognito outputs from CloudFormation
     if [ -f "$SCRIPT_DIR/.api-url" ]; then
         API_URL=$(cat "$SCRIPT_DIR/.api-url")
     else
-        # Try to get it from CloudFormation
         API_URL=$(aws cloudformation describe-stacks \
             --stack-name "$STACK_NAME" \
             --region "$REGION" \
@@ -168,44 +179,85 @@ deploy_frontend() {
         error "No API URL found. Deploy the backend first."
     fi
 
-    log "API URL: $API_URL"
+    COGNITO_POOL_ID=$(aws cloudformation describe-stacks \
+        --stack-name "$STACK_NAME" \
+        --region "$REGION" \
+        --query "Stacks[0].Outputs[?OutputKey=='UserPoolId'].OutputValue" \
+        --output text 2>/dev/null || echo "")
+    COGNITO_CLIENT_ID=$(aws cloudformation describe-stacks \
+        --stack-name "$STACK_NAME" \
+        --region "$REGION" \
+        --query "Stacks[0].Outputs[?OutputKey=='UserPoolClientId'].OutputValue" \
+        --output text 2>/dev/null || echo "")
 
-    # Build the React app with the production API URL
+    log "API URL: $API_URL"
+    log "Cognito Pool: $COGNITO_POOL_ID"
+
+    # Update Amplify branch env vars to match current backend
+    aws amplify update-branch \
+        --app-id "$AMPLIFY_APP_ID" \
+        --branch-name "$AMPLIFY_BRANCH" \
+        --region "$REGION" \
+        --environment-variables "{
+            \"REACT_APP_API_URL\": \"${API_URL}api/chat\",
+            \"REACT_APP_COGNITO_USER_POOL_ID\": \"$COGNITO_POOL_ID\",
+            \"REACT_APP_COGNITO_CLIENT_ID\": \"$COGNITO_CLIENT_ID\"
+        }" > /dev/null
+
+    # Build the React app
     log "Building React app..."
     cd "$FRONTEND_DIR"
-    REACT_APP_API_URL="$API_URL" npm run build
-    TEMP_DIR="$FRONTEND_DIR/build"
+    REACT_APP_API_URL="${API_URL}api/chat" \
+    REACT_APP_COGNITO_USER_POOL_ID="$COGNITO_POOL_ID" \
+    REACT_APP_COGNITO_CLIENT_ID="$COGNITO_CLIENT_ID" \
+    npm run build
 
-    # Create S3 bucket if it doesn't exist
-    if ! aws s3 ls "s3://$S3_BUCKET" 2>/dev/null; then
-        log "Creating S3 bucket: $S3_BUCKET"
-        aws s3 mb "s3://$S3_BUCKET" --region "$REGION"
+    # Zip and deploy to Amplify
+    log "Uploading to Amplify..."
+    cd "$FRONTEND_DIR"
+    ZIP_FILE="/tmp/intension-${STAGE}-build.zip"
+    rm -f "$ZIP_FILE"
+    (cd build && zip -rq "$ZIP_FILE" .)
 
-        # Enable static website hosting
-        aws s3 website "s3://$S3_BUCKET" --index-document index.html
+    DEPLOY_RESULT=$(aws amplify create-deployment \
+        --app-id "$AMPLIFY_APP_ID" \
+        --branch-name "$AMPLIFY_BRANCH" \
+        --region "$REGION" \
+        --output json)
 
-        # Set bucket policy for public read
-        aws s3api put-bucket-policy --bucket "$S3_BUCKET" --policy "{
-            \"Version\": \"2012-10-17\",
-            \"Statement\": [{
-                \"Sid\": \"PublicReadGetObject\",
-                \"Effect\": \"Allow\",
-                \"Principal\": \"*\",
-                \"Action\": \"s3:GetObject\",
-                \"Resource\": \"arn:aws:s3:::$S3_BUCKET/*\"
-            }]
-        }"
-    fi
+    UPLOAD_URL=$(echo "$DEPLOY_RESULT" | python3 -c "import sys,json; print(json.load(sys.stdin)['zipUploadUrl'])")
+    JOB_ID=$(echo "$DEPLOY_RESULT" | python3 -c "import sys,json; print(json.load(sys.stdin)['jobId'])")
 
-    # Upload
-    aws s3 sync "$TEMP_DIR" "s3://$S3_BUCKET" \
-        --delete \
-        --cache-control "max-age=300"
+    curl -T "$ZIP_FILE" "$UPLOAD_URL" --silent --output /dev/null --fail
 
-    WEBSITE_URL="http://$S3_BUCKET.s3-website-$REGION.amazonaws.com"
+    aws amplify start-deployment \
+        --app-id "$AMPLIFY_APP_ID" \
+        --branch-name "$AMPLIFY_BRANCH" \
+        --job-id "$JOB_ID" \
+        --region "$REGION" > /dev/null
+
+    # Wait for deployment to complete
+    log "Waiting for Amplify deployment..."
+    for i in $(seq 1 30); do
+        STATUS=$(aws amplify get-job \
+            --app-id "$AMPLIFY_APP_ID" \
+            --branch-name "$AMPLIFY_BRANCH" \
+            --job-id "$JOB_ID" \
+            --region "$REGION" \
+            --query 'job.summary.status' \
+            --output text 2>/dev/null)
+        if [ "$STATUS" = "SUCCEED" ]; then
+            break
+        elif [ "$STATUS" = "FAILED" ]; then
+            error "Amplify deployment failed!"
+        fi
+        sleep 5
+    done
+
+    AMPLIFY_URL="https://${AMPLIFY_BRANCH}.${AMPLIFY_APP_ID}.amplifyapp.com"
     log "Frontend deployed!"
-    log "S3 website: $WEBSITE_URL"
-    warn "Point intensionapp.com at this bucket or use CloudFront for HTTPS."
+    log "Amplify URL: $AMPLIFY_URL"
+    rm -f "$ZIP_FILE"
 }
 
 # ---------- Teardown ----------
