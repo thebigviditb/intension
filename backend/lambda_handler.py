@@ -527,24 +527,17 @@ def _handle_chat(event: dict) -> dict:
         # Load memory
         mem = memory.load_memory(user_id)
 
-        # If enough time has passed, compress the old session into summary
-        if memory.detect_new_session(mem["last_updated"]) and mem["current_session"]:
-            llm_client = coach.client
-            def llm_call(system, messages, max_tokens):
-                result = _call_llm(llm_client, system, messages, max_tokens)
-                return result["text"]
-            new_summary = memory.compress_session(
-                mem["summary"], mem["current_session"], llm_call
-            )
-            mem["summary"] = new_summary
+        # Clear session if frontend signals a fresh page load, or if enough time has passed
+        if (body.get("new_session") or memory.detect_new_session(mem["last_updated"])) and mem["current_session"]:
             mem["current_session"] = []
+            mem["session_extra_material"] = ""
 
-        # Build context: summary + current session messages
+        # Build context: current session messages
         history_for_coach = mem["current_session"]
 
-        # Run coach with memory-aware context
+        # Run coach
         images = body.get("images") or None
-        result = coach.handle_turn(history_for_coach, body["message"], user_summary=mem["summary"], images=images, onboarding=mem.get("onboarding"), user_context=mem.get("user_context", []))
+        result = coach.handle_turn(history_for_coach, body["message"], images=images, onboarding=mem.get("onboarding"), user_context=mem.get("user_context", []), session_extra_material=mem.get("session_extra_material", ""))
 
         # Handle context update from LLM
         if result.context_update:
@@ -560,20 +553,8 @@ def _handle_chat(event: dict) -> dict:
         mem["current_session"].append({"role": "user", "content": body["message"] or "[sent an image]"})
         mem["current_session"].append({"role": "assistant", "content": result.reply})
 
-        # Check if we should compress mid-session
-        if memory.should_compress(mem["current_session"]):
-            llm_client = coach.client
-            def llm_call_mid(system, messages, max_tokens):
-                r = _call_llm(llm_client, system, messages, max_tokens)
-                return r["text"]
-            new_summary = memory.compress_session(
-                mem["summary"], mem["current_session"], llm_call_mid
-            )
-            mem["summary"] = new_summary
-            mem["current_session"] = []
-
-        # Save memory (including user_context if updated)
-        memory.save_memory(user_id, mem["summary"], mem["current_session"], user_context=mem.get("user_context"))
+        # Save memory
+        memory.save_memory(user_id, mem["current_session"], user_context=mem.get("user_context"), session_extra_material=result.session_extra_material)
 
     except Exception as e:
         print(f"Coach error: {e}")
@@ -752,7 +733,7 @@ def _handle_update_action(event: dict) -> dict:
                     "role": "assistant",
                     "content": f"(You previously gave the user this action to complete, and they just marked it done: {safe_text})"
                 })
-                memory.save_memory(user["user_id"], mem["summary"], mem["current_session"])
+                memory.save_memory(user["user_id"], mem["current_session"])
         except Exception as e:
             print(f"Failed to inject action completion into memory: {e}")
     return _response(200, {"action_id": action_id, "status": new_status})
@@ -1011,11 +992,6 @@ def _handle_profile_snapshot(event: dict) -> dict:
     user_context = mem.get("user_context", [])
     if user_context:
         user_data_parts.append("USER CONTEXT FACTS:\n" + "\n".join(f"- {f}" for f in user_context))
-
-    # Summary
-    summary = mem.get("summary", "")
-    if summary:
-        user_data_parts.append(f"CONVERSATION HISTORY SUMMARY:\n{summary}")
 
     # Field reports (already loaded above)
     if reports:

@@ -61,7 +61,7 @@ jobs:
             --resolve-s3 \
             --no-confirm-changeset \
             --no-fail-on-empty-changeset \
-            --parameter-overrides Stage=staging AllowedOrigin=https://staging.intensionapp.com
+            --parameter-overrides Stage=staging AllowedOrigin=https://staging.intensionapp.com ProdDataBucket=intension-data-003018976921
 
       - name: Upload data to S3
         run: |

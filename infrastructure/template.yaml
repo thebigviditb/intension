@@ -29,9 +29,14 @@ Parameters:
     NoEcho: true
     Default: ""
     Description: Supermemory API key for RAG context handling
+  ProdDataBucket:
+    Type: String
+    Default: ""
+    Description: Prod data bucket name (staging reads corpus from prod)
 
 Conditions:
   IsStaging: !Not [!Equals [!Ref Stage, "prod"]]
+  HasProdDataBucket: !Not [!Equals [!Ref ProdDataBucket, ""]]
 
 Globals:
   Function:
@@ -256,7 +261,7 @@ Resources:
       Environment:
         Variables:
           USE_BEDROCK: "true"
-          DATA_BUCKET: !Ref DataBucket
+          DATA_BUCKET: !If [HasProdDataBucket, !Ref ProdDataBucket, !Ref DataBucket]
           ALLOWED_ORIGIN: !Ref AllowedOrigin
           RATE_LIMIT_PER_HOUR_ANON: !Ref RateLimitPerHourAnon
           RATE_LIMIT_PER_DAY_ANON: !Ref RateLimitPerDayAnon
@@ -296,7 +301,7 @@ Resources:
                 - cloudwatch:PutMetricData
               Resource: "*"
         - S3ReadPolicy:
-            BucketName: !Ref DataBucket
+            BucketName: !If [HasProdDataBucket, !Ref ProdDataBucket, !Ref DataBucket]
         - Statement:
             - Effect: Allow
               Action:
