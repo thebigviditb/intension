@@ -74,13 +74,14 @@ def load_memory(user_id: str) -> dict:
             "onboarding": item.get("onboarding", {}),
             "user_context": item.get("user_context", []),
             "joined_at": int(item.get("joined_at", 0)),
+            "session_extra_material": item.get("session_extra_material", ""),
         }
     except Exception as e:
         print(f"Failed to load memory: {e}")
-        return {"summary": "", "current_session": [], "last_updated": 0, "onboarding": {}, "user_context": [], "joined_at": 0}
+        return {"summary": "", "current_session": [], "last_updated": 0, "onboarding": {}, "user_context": [], "joined_at": 0, "session_extra_material": ""}
 
 
-def save_memory(user_id: str, summary: str, current_session: list[dict], user_context: list[str] | None = None):
+def save_memory(user_id: str, summary: str, current_session: list[dict], user_context: list[str] | None = None, session_extra_material: str | None = None):
     """Save user memory. Uses update_item to preserve onboarding and other fields."""
     table = _get_memory_table()
     if not table:
@@ -95,6 +96,9 @@ def save_memory(user_id: str, summary: str, current_session: list[dict], user_co
         if user_context is not None:
             update_expr += ", user_context = :uc"
             values[":uc"] = user_context
+        if session_extra_material is not None:
+            update_expr += ", session_extra_material = :sem"
+            values[":sem"] = session_extra_material
         table.update_item(
             Key={"user_id": user_id},
             UpdateExpression=update_expr,

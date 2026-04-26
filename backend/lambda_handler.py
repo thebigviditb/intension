@@ -538,13 +538,14 @@ def _handle_chat(event: dict) -> dict:
             )
             mem["summary"] = new_summary
             mem["current_session"] = []
+            mem["session_extra_material"] = ""
 
         # Build context: summary + current session messages
         history_for_coach = mem["current_session"]
 
         # Run coach with memory-aware context
         images = body.get("images") or None
-        result = coach.handle_turn(history_for_coach, body["message"], user_summary=mem["summary"], images=images, onboarding=mem.get("onboarding"), user_context=mem.get("user_context", []))
+        result = coach.handle_turn(history_for_coach, body["message"], user_summary=mem["summary"], images=images, onboarding=mem.get("onboarding"), user_context=mem.get("user_context", []), session_extra_material=mem.get("session_extra_material", ""))
 
         # Handle context update from LLM
         if result.context_update:
@@ -571,9 +572,10 @@ def _handle_chat(event: dict) -> dict:
             )
             mem["summary"] = new_summary
             mem["current_session"] = []
+            result.session_extra_material = ""
 
-        # Save memory (including user_context if updated)
-        memory.save_memory(user_id, mem["summary"], mem["current_session"], user_context=mem.get("user_context"))
+        # Save memory (including user_context and session_extra_material if updated)
+        memory.save_memory(user_id, mem["summary"], mem["current_session"], user_context=mem.get("user_context"), session_extra_material=result.session_extra_material)
 
     except Exception as e:
         print(f"Coach error: {e}")

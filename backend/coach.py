@@ -11,8 +11,6 @@ import json
 import os
 from dataclasses import dataclass
 
-DEFAULT_DATA_DIR = os.environ.get("COACH_DATA_DIR", "data")
-DATA_BUCKET = os.environ.get("DATA_BUCKET", "")
 USE_BEDROCK = os.environ.get("USE_BEDROCK", "").lower() in ("true", "1", "yes")
 
 MODEL_ANTHROPIC = "claude-sonnet-4-20250514"
@@ -46,30 +44,6 @@ If the message is too vague to act on, plan only ["reply_to_user"] and ask a cla
 
 Output ONLY the JSON object: {{"plan": ["step1", "step2", "reply_to_user"]}}"""
 
-SEARCH_SYSTEM = """You are a search system for an AI dating coach's knowledge base.
-
-Given the user's situation and the video index below, determine which video(s) \
-best match. Return ONLY a JSON array of 1-2 video IDs:
-["video_id_1", "video_id_2"]
-
-If nothing matches well, return an empty array: []
-
---- VIDEO INDEX ---
-{index}"""
-
-NAVIGATE_SYSTEM = """You are selecting the most relevant transcript sections to answer a user's question.
-
-Select the most relevant pieces. Maximum 3 selections total.
-
-If a section has subsections, prefer selecting a specific subsection over the whole section.
-If a section has no subsections, select the section itself.
-
-Return ONLY a JSON array of objects with "video_id" and "id" (the section_id or subsection_id):
-[{{"video_id": "abc123", "id": "section-or-subsection-slug"}}]
-
---- AVAILABLE SECTIONS ---
-{sections}"""
-
 RESPOND_SYSTEM = """You are an AI dating coach.
 
 RULES:
@@ -89,6 +63,16 @@ give advice alongside it. Pick one: ask or advise. Never both in the same respon
 - Never use em dashes.
 
 {transcripts}"""
+
+IMAGE_DESCRIBE_SYSTEM = """You are an image transcription and description assistant for a dating coach app.
+
+For each image:
+- If it is a screenshot of a text conversation (SMS, WhatsApp, Instagram DMs, Tinder, Hinge, dating app messages, etc.): transcribe the FULL conversation verbatim. Include who sent each message and all message text. Preserve the order.
+- If it contains multiple screenshots of text conversations: transcribe all of them in full, in order.
+- Otherwise: describe the image contents clearly and concisely.
+
+If there are multiple images, separate your output for each with "---".
+Output plain text only."""
 
 STEP_PROMPTS = {
     "create_field_report": "Based on the conversation, populate the create_field_report tool with details of the interaction the user recounted.",
@@ -234,6 +218,7 @@ class CoachResponse:
     sources: list[str] | None = None
     context_update: str | None = None
     field_report: dict | None = None
+    session_extra_material: str = ""
 
 
 # ---------- LLM call ----------
@@ -296,110 +281,55 @@ def _call_llm(client, system: str, messages: list[dict], max_tokens: int, tools:
 class Coach:
     """Plan-first agentic coach. Reuse across Lambda warm invocations."""
 
-    def __init__(self, data_dir: str = DEFAULT_DATA_DIR, api_key: str | None = None):
-        self.data_dir = data_dir
+    def __init__(self, api_key: str | None = None):
         self.client = _create_client(api_key)
-        self._s3 = None
-        self._transcript_cache: dict[str, str] = {}
-        if DATA_BUCKET:
-            import boto3
-            self._s3 = boto3.client("s3")
-        self.index = self._load_index()
 
-    # ---------- Data loading ----------
+    # ---------- Image description ----------
 
-    def _read_s3(self, key: str) -> str:
-        resp = self._s3.get_object(Bucket=DATA_BUCKET, Key=key)
-        return resp["Body"].read().decode("utf-8")
-
-    def _load_index(self) -> list[dict]:
-        if self._s3:
-            try:
-                return json.loads(self._read_s3("index.json"))
-            except Exception as e:
-                raise FileNotFoundError(f"Could not load index.json from s3://{DATA_BUCKET}: {e}")
-        index_file = os.path.join(self.data_dir, "index.json")
-        if not os.path.exists(index_file):
-            raise FileNotFoundError(f"No index found at {index_file}. Run preprocess.py first.")
-        with open(index_file) as f:
-            return json.load(f)
-
-    def _load_transcript(self, transcript_file: str) -> str:
-        if transcript_file in self._transcript_cache:
-            return self._transcript_cache[transcript_file]
-        if self._s3:
-            text = self._read_s3(f"transcripts/{transcript_file}")
-        else:
-            path = os.path.join(self.data_dir, "transcripts", transcript_file)
-            with open(path) as f:
-                text = f.read()
-        self._transcript_cache[transcript_file] = text
-        return text
-
-    # ---------- Index helpers ----------
-
-    def _get_entry(self, video_id: str) -> dict | None:
-        for entry in self.index:
-            if entry["video_id"] == video_id:
-                return entry
-        return None
-
-    def _format_index(self) -> str:
-        lines = []
-        for entry in self.index:
-            lines.append(f"VIDEO_ID: {entry['video_id']}")
-            lines.append(f"TITLE: {entry['title']}")
-            lines.append(f"DESCRIPTION: {entry['description']}")
-            lines.append("")
-        return "\n".join(lines)
-
-    def _has_sections(self, video_id: str) -> bool:
-        entry = self._get_entry(video_id)
-        return bool(entry and entry.get("sections"))
-
-    def _find_section_by_id(self, video_id: str, section_or_sub_id: str) -> tuple[str, int, int] | None:
-        entry = self._get_entry(video_id)
-        if not entry:
-            return None
-        for s in entry.get("sections", []):
-            if s["section_id"] == section_or_sub_id:
-                return s["title"], s["char_start"], s["char_end"]
-            for sub in s.get("subsections", []):
-                if sub["subsection_id"] == section_or_sub_id:
-                    return sub["title"], sub["char_start"], sub["char_end"]
-        return None
-
-    def _format_sections_for_nav(self, video_ids: list[str]) -> str:
-        lines = []
-        for vid in video_ids:
-            entry = self._get_entry(vid)
-            if not entry or not entry.get("sections"):
-                continue
-            lines.append(f"VIDEO: {entry['title']} (video_id: {vid})")
-            for s in entry["sections"]:
-                stype = f" [{s.get('type', 'instruction')}]" if s.get("type") else ""
-                lines.append(f"  - {s['section_id']}: {s['title']}{stype}")
-                lines.append(f"    {s['summary']}")
-                for sub in s.get("subsections", []):
-                    lines.append(f"    - {sub['subsection_id']}: {sub['title']}")
-                    lines.append(f"      {sub['summary']}")
-            lines.append("")
-        return "\n".join(lines)
+    def _describe_images(self, images: list[dict]) -> tuple[str, LLMUsage]:
+        """
+        Describe image(s) via LLM.
+        For text conversation screenshots, transcribes the full conversation verbatim.
+        Returns (description_text, usage). NOT added to message history.
+        """
+        content = []
+        for img in images:
+            content.append({
+                "type": "image",
+                "source": {"type": "base64", "media_type": img["media_type"], "data": img["data"]}
+            })
+        content.append({
+            "type": "text",
+            "text": "Describe these images per the instructions. Transcribe any text conversation screenshots in full."
+        })
+        result = _call_llm(
+            self.client,
+            system=IMAGE_DESCRIBE_SYSTEM,
+            messages=[{"role": "user", "content": content}],
+            max_tokens=2048,
+        )
+        print(f"[image_describe] extracted {len(result['text'])} chars")
+        return result["text"], result["usage"]
 
     # ---------- search_corpus (via Supermemory) ----------
 
-    def search_corpus(self, query: str) -> tuple[str, list[str], LLMUsage]:
+    def search_corpus(self, query: str, extra_material: str = "") -> tuple[str, list[str], LLMUsage]:
         """
         Search the corpus via Supermemory.
         Returns (transcript_text, source_titles, usage).
         Zero LLM token usage — Supermemory handles retrieval.
+        extra_material is appended to the query (e.g. image descriptions from this session).
         """
+        full_query = query
+        if extra_material:
+            full_query = f"{query}\n\n--- ADDITIONAL CONTEXT ---\n{extra_material}"
+
         try:
             from supermemory import Supermemory
             sm = Supermemory(api_key=os.environ.get("SUPERMEMORY_API_KEY", ""))
 
-            print(f"[search] querying supermemory: {query[:200]}")
-            results = sm.search.execute(q=query, limit=5, only_matching_chunks=True)
+            print(f"[search] querying supermemory: {full_query[:200]}")
+            results = sm.search.execute(q=full_query, limit=5, only_matching_chunks=True)
 
             chunks = []
             sources = []
@@ -415,43 +345,6 @@ class Coach:
             transcript_text = "\n\n---\n\n".join(chunks) if chunks else ""
             print(f"[search] found {len(chunks)} chunks from {len(sources)} sources via supermemory")
             return transcript_text, sources, LLMUsage()
-
-        except Exception as e:
-            print(f"[search] supermemory error: {e}, falling back to index search")
-            return self._search_corpus_fallback(query)
-
-    def _search_corpus_fallback(self, query: str) -> tuple[str, list[str], LLMUsage]:
-        """Fallback: search via LLM + index.json if Supermemory is unavailable."""
-        total_usage = LLMUsage()
-
-        result = _call_llm(
-            self.client,
-            system=SEARCH_SYSTEM.format(index=self._format_index()),
-            messages=[{"role": "user", "content": f"User's situation: {query}"}],
-            max_tokens=256,
-        )
-        total_usage = total_usage + result["usage"]
-
-        try:
-            video_ids = _parse_json(result["text"])
-            if not isinstance(video_ids, list):
-                video_ids = []
-        except (json.JSONDecodeError, ValueError):
-            video_ids = []
-
-        if not video_ids:
-            return "", [], total_usage
-
-        chunks = []
-        for vid in video_ids:
-            entry = self._get_entry(vid)
-            if entry:
-                transcript = self._load_transcript(entry["transcript_file"])
-                chunks.append({"title": entry["title"], "text": transcript})
-
-        transcript_text = "\n\n---\n\n".join(f"## {c['title']}\n\n{c['text']}" for c in chunks) if chunks else ""
-        sources = [self._get_entry(vid)["title"] for vid in video_ids if self._get_entry(vid)]
-        return transcript_text, sources, total_usage
 
     # ---------- Memory prefix ----------
 
@@ -534,7 +427,7 @@ class Coach:
 
     # ---------- Public API ----------
 
-    def handle_turn(self, history: list[dict], user_message: str, user_summary: str = "", images: list[dict] | None = None, onboarding: dict | None = None, user_context: list[str] | None = None) -> CoachResponse:
+    def handle_turn(self, history: list[dict], user_message: str, user_summary: str = "", images: list[dict] | None = None, onboarding: dict | None = None, user_context: list[str] | None = None, session_extra_material: str = "") -> CoachResponse:
         """Run one conversation turn using plan-first architecture."""
         user_content = self._build_user_content(user_message, images)
         messages = list(history) + [{"role": "user", "content": user_content}]
@@ -543,6 +436,13 @@ class Coach:
 
         print(f"[coach] message: {str(user_message)[:200]}")
         print(f"[coach] history_len: {len(history)} memory_prefix_len: {len(memory_prefix)}")
+
+        # Describe images and accumulate into session_extra_material (not added to history)
+        if images:
+            image_description, img_usage = self._describe_images(images)
+            total_usage = total_usage + img_usage
+            separator = "\n\n---\n\n" if session_extra_material else ""
+            session_extra_material = session_extra_material + separator + image_description
 
         # Step 1: Get plan
         plan_result = _call_llm(
@@ -580,7 +480,7 @@ class Coach:
             if step == "search_corpus":
                 query = self._extract_query(messages)
                 print(f"[coach] search_query: {query[:200]}")
-                corpus_text, corpus_sources, corpus_usage = self.search_corpus(query)
+                corpus_text, corpus_sources, corpus_usage = self.search_corpus(query, extra_material=session_extra_material)
                 total_usage = total_usage + corpus_usage
                 print(f"[coach] search_results: {len(corpus_sources)} sources, {len(corpus_text)} chars")
                 if corpus_text:
@@ -647,4 +547,5 @@ class Coach:
             proposed_action=proposed_action, estimated_minutes=estimated_minutes,
             usage=total_usage, sources=sources, context_update=context_update,
             field_report=field_report,
+            session_extra_material=session_extra_material,
         )
