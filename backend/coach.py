@@ -537,6 +537,7 @@ class Coach:
                         step_context.append(f"Updated user context: {context_update}")
                     elif tc["name"] == "create_field_report":
                         field_report = tc["input"]
+                        print(f"[coach] field_report: {json.dumps(field_report, indent=2)}")
                         step_context.append("Logged field report")
 
         print(f"[coach] done: usage={total_usage} sources={sources} context_update={context_update} field_report={'yes' if field_report else 'no'} action={proposed_action}")
