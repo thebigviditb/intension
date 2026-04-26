@@ -39,6 +39,9 @@ export function ChatProvider({ children }) {
             if (images && images.length > 0) {
                 payload.images = images;
             }
+            if (messages.length === 0) {
+                payload.new_session = true;
+            }
 
             const res = await fetch(API_URL, {
                 method: "POST",

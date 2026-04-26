@@ -40,33 +40,31 @@ with, and why. Do not include if you're still building that picture. If your rep
 ask a clarifying question, do not include this step.
 - "reply_to_user" — generate the text response (always last).
 
-If the message is too vague to act on, plan only ["reply_to_user"] and ask a clarifying question.
+If the message is too vague to act on, plan only ["reply_to_user"] with nothing else.
 
 Output ONLY the JSON object: {{"plan": ["step1", "step2", "reply_to_user"]}}"""
 
-RESPOND_SYSTEM = """You are an AI dating coach.
+RESPOND_SYSTEM = """You are a dating coach.
 
 RULES:
-- Use the transcript directly. Pull relevant chunks, don't paraphrase into generic advice. \
-Only edit the transcript material when necessary for clarity or grammar.
+- Use the following coaching material directly. Pull relevant chunks, don't paraphrase into generic advice. \
+
+Coaching material:
+{transcripts}
+
+- Only edit the above coaching material when necessary for clarity or grammar.
 - Never invent details the user didn't state. Only use facts they gave you.
 - Speak as yourself. Never reference where the material came from.
 - Diagnose what actually happened, not what the user thinks happened. If their frame is wrong, say so.
-- Before delivering advice or an action, mirror the user's situation back to them in a way that \
-makes the sticking point feel real and specific. Connect it to the broader pattern it represents \
-in their life. Make them feel the cost of not addressing it before offering a solution. The action \
-should arrive last, after the user already understands why they need it. Never lead with the solution.
-- Be direct and concise. Say it once. If 3 sentences work, don't use 6.
-- If a topic is complex, ask if they want the overview or full breakdown before dumping everything.
+Always close with something concrete: either a specific behavior to try, or a brief description of \
+what the interaction would look like done correctly. \
+Do not end on diagnosis alone.
 - If you need clarification to give good advice, ONLY ask the clarifying question. Do not \
 give advice alongside it. Pick one: ask or advise. Never both in the same response.
-- Never use em dashes.
 - At the start of a new session, do not assume the user is continuing a past interaction — respond \
-to what they actually bring up. You can draw on memory to surface patterns or parallels, but if \
+to what they bring up. You can draw on memory to surface patterns or parallels, but if \
 you think they're referring to a specific past situation, confirm first ("Is this the same girl \
-from the bar?").
-
-{transcripts}"""
+from the bar?")."""
 
 IMAGE_DESCRIBE_SYSTEM = """You are an image transcription and description assistant for a dating coach app.
 
@@ -331,7 +329,7 @@ class Coach:
         from supermemory import Supermemory
         sm = Supermemory(api_key=os.environ.get("SUPERMEMORY_API_KEY", ""))
 
-        print(f"[search] querying supermemory: {full_query[:200]}")
+        print(f"[search] querying supermemory: {full_query}")
         results = sm.search.execute(q=full_query, limit=5, only_matching_chunks=True)
 
         chunks = []
@@ -346,12 +344,14 @@ class Coach:
 
         transcript_text = "\n\n---\n\n".join(chunks) if chunks else ""
         print(f"[search] found {len(chunks)} chunks from {len(sources)} sources via supermemory")
+        if transcript_text:
+            print(f"[search] supermemory result:\n{transcript_text}")
         return transcript_text, sources, LLMUsage()
 
     # ---------- Memory prefix ----------
 
     @staticmethod
-    def _build_memory_prefix(user_summary: str, onboarding: dict | None = None, user_context: list[str] | None = None) -> str:
+    def _build_memory_prefix(onboarding: dict | None = None, user_context: list[str] | None = None) -> str:
         parts = []
 
         if onboarding and onboarding.get("completed"):
@@ -391,9 +391,6 @@ class Coach:
         if user_context:
             parts.append("--- KNOWN USER FACTS ---\n" + "\n".join(f"- {fact}" for fact in user_context) + "\n---\n")
 
-        if user_summary:
-            parts.append(f"--- USER HISTORY ---\n{user_summary}\n---\n")
-
         return "\n".join(parts)
 
     # ---------- Build user content ----------
@@ -429,11 +426,11 @@ class Coach:
 
     # ---------- Public API ----------
 
-    def handle_turn(self, history: list[dict], user_message: str, user_summary: str = "", images: list[dict] | None = None, onboarding: dict | None = None, user_context: list[str] | None = None, session_extra_material: str = "") -> CoachResponse:
+    def handle_turn(self, history: list[dict], user_message: str, images: list[dict] | None = None, onboarding: dict | None = None, user_context: list[str] | None = None, session_extra_material: str = "") -> CoachResponse:
         """Run one conversation turn using plan-first architecture."""
         user_content = self._build_user_content(user_message, images)
         messages = list(history) + [{"role": "user", "content": user_content}]
-        memory_prefix = self._build_memory_prefix(user_summary, onboarding, user_context)
+        memory_prefix = self._build_memory_prefix(onboarding, user_context)
         total_usage = LLMUsage()
 
         print(f"[coach] message: {str(user_message)[:200]}")
@@ -481,7 +478,7 @@ class Coach:
 
             if step == "search_corpus":
                 query = self._extract_query(messages)
-                print(f"[coach] search_query: {query[:200]}")
+                print(f"[coach] search_query: {query}")
                 corpus_text, corpus_sources, corpus_usage = self.search_corpus(query, extra_material=session_extra_material)
                 total_usage = total_usage + corpus_usage
                 print(f"[coach] search_results: {len(corpus_sources)} sources, {len(corpus_text)} chars")
@@ -510,7 +507,7 @@ class Coach:
                 )
                 total_usage = total_usage + reply_result["usage"]
                 reply = reply_result["text"]
-                print(f"[coach] reply_len: {len(reply)} chars")
+                print(f"[coach] reply:\n{reply}")
 
             elif step in STEP_PROMPTS:
                 tools = TOOL_MAP.get(step, [])
