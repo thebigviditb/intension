@@ -5,6 +5,7 @@ import useChat from '../hooks/useChatContext';
 import useActions from '../hooks/useActions';
 import ChatInput from '../components/ChatInput';
 import MessageList from '../components/MessageList';
+import SuggestionsBar from '../components/SuggestionsBar';
 import './Chat.css';
 
 const API_BASE = (process.env.REACT_APP_API_URL || "https://ukd45lve3kvj45tahklem6d67q0fbbxm.lambda-url.us-west-2.on.aws/api/chat").replace('/api/chat', '');
@@ -45,6 +46,43 @@ export default function ChatPage() {
             }
         })();
     }, [auth]);
+
+    // Blank-conversation suggestions: fetch when chat is empty
+    useEffect(() => {
+        if (chat.messages.length !== 0) return;
+        let cancelled = false;
+        (async () => {
+            try {
+                const token = await auth?.getIdToken();
+                if (!token) return;
+                const res = await fetch(`${API_BASE}/api/suggestions`, {
+                    headers: { Authorization: `Bearer ${token}` },
+                });
+                if (cancelled) return;
+                if (!res.ok) {
+                    if (res.status !== 401) chat.setSuggestionsError(true);
+                    chat.setSuggestions([]);
+                    return;
+                }
+                const data = await res.json();
+                if (cancelled) return;
+                chat.setSuggestions(Array.isArray(data.suggestions) ? data.suggestions : []);
+                chat.setSuggestionsError(!!data.error);
+            } catch (e) {
+                if (cancelled) return;
+                chat.setSuggestions([]);
+                chat.setSuggestionsError(true);
+            }
+        })();
+        return () => { cancelled = true; };
+    }, [chat.messages.length, auth]); // eslint-disable-line react-hooks/exhaustive-deps
+
+    // Auto-dismiss the failure toast after 4s
+    useEffect(() => {
+        if (!chat.suggestionsError) return;
+        const t = setTimeout(() => chat.setSuggestionsError(false), 4000);
+        return () => clearTimeout(t);
+    }, [chat.suggestionsError]); // eslint-disable-line react-hooks/exhaustive-deps
 
     return (
         <div className="chat-app">
@@ -96,6 +134,11 @@ export default function ChatPage() {
 
             <div className="chat-input-area">
                 <div className="chat-input-wrap">
+                    <SuggestionsBar
+                        suggestions={chat.busy ? [] : chat.suggestions}
+                        disabled={chat.busy}
+                        onPick={(text) => inputRef.current?.prefill(text)}
+                    />
                     <ChatInput
                         ref={inputRef}
                         onSend={chat.send}
@@ -104,6 +147,20 @@ export default function ChatPage() {
                     />
                 </div>
             </div>
+
+            {chat.suggestionsError && (
+                <div className="suggestions-toast" role="status">
+                    <span>Couldn't load suggestions</span>
+                    <button
+                        type="button"
+                        className="suggestions-toast-close"
+                        aria-label="Dismiss"
+                        onClick={() => chat.setSuggestionsError(false)}
+                    >
+                        &times;
+                    </button>
+                </div>
+            )}
 
             {showReport && (
                 <div className="report-backdrop" onClick={() => { setShowReport(false); setReportReason(''); setReportSent(false); }}>

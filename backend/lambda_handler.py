@@ -581,6 +581,10 @@ def _handle_chat(event: dict) -> dict:
         response_body["context_update"] = result.context_update
     if result.field_report:
         response_body["field_report_logged"] = True
+    if result.suggestions:
+        response_body["suggestions"] = result.suggestions
+    if result.suggestions_error:
+        response_body["suggestions_error"] = True
     return _response(200, response_body)
 
 
@@ -1060,6 +1064,82 @@ def _handle_profile_snapshot(event: dict) -> dict:
         return _response(500, {"error": "Failed to generate profile."})
 
 
+# ---------- Suggestions (blank-chat starter chips) ----------
+
+def _handle_suggestions(event: dict) -> dict:
+    """Generate 3 conversation-starter chips for the empty-chat screen.
+
+    Returns 200 in all non-auth cases. Three response shapes:
+      - {"suggestions": ["...", "...", "..."]}        — generated
+      - {"suggestions": []}                            — legitimate empty (no user data)
+      - {"suggestions": [], "error": True}             — generation failed (toast on FE)
+    """
+    user = _extract_user(event)
+    if not user:
+        return _response(401, {"error": "Sign in required."})
+
+    user_id = user["user_id"]
+    mem = memory.load_memory(user_id)
+    onboarding = mem.get("onboarding", {})
+    user_context = mem.get("user_context", [])
+
+    reports = []
+    try:
+        fr_table = get_field_reports_table()
+        if fr_table:
+            resp = fr_table.query(
+                KeyConditionExpression="user_id = :uid",
+                ExpressionAttributeValues={":uid": user_id},
+            )
+            reports = resp.get("Items", [])
+            reports.sort(key=lambda r: int(r.get("created_at", 0)), reverse=True)
+            reports = reports[:10]
+    except Exception as e:
+        print(f"Failed to load field reports for suggestions: {e}")
+
+    has_data = bool(onboarding.get("completed")) or bool(user_context) or bool(reports)
+    if not has_data:
+        return _response(200, {"suggestions": []})
+
+    user_data_parts = []
+    if onboarding.get("completed"):
+        user_data_parts.append(f"ONBOARDING:\n{json.dumps(onboarding, default=str)}")
+    if user_context:
+        user_data_parts.append("KNOWN USER FACTS:\n" + "\n".join(f"- {f}" for f in user_context))
+    if reports:
+        themes = []
+        for r in reports:
+            themes.append(json.dumps({
+                "interaction_type": r.get("interaction_type", ""),
+                "what_worked": r.get("what_worked", ""),
+                "user_energy": r.get("user_energy", ""),
+                "issues": [i.get("label", "") for i in r.get("issues", [])][:5],
+            }, default=str))
+        user_data_parts.append(f"RECENT FIELD REPORTS ({len(reports)}):\n" + "\n".join(themes))
+
+    try:
+        from backend.coach import _create_client, _parse_json, BLANK_SUGGESTIONS_SYSTEM, _validate_suggestions
+        llm_client = _create_client()
+        result = _call_llm(
+            llm_client,
+            system=BLANK_SUGGESTIONS_SYSTEM,
+            messages=[{"role": "user", "content": "\n\n".join(user_data_parts)}],
+            max_tokens=256,
+            use_haiku=True,
+        )
+        data = _parse_json(result["text"])
+        raw = data.get("suggestions", [])
+        if not isinstance(raw, list):
+            return _response(200, {"suggestions": [], "error": True})
+        cleaned = _validate_suggestions(raw)
+        if raw and not cleaned:
+            return _response(200, {"suggestions": [], "error": True})
+        return _response(200, {"suggestions": cleaned})
+    except Exception as e:
+        print(f"Failed to generate blank suggestions: {e}")
+        return _response(200, {"suggestions": [], "error": True})
+
+
 # ---------- Ping (anonymous session tracking) ----------
 
 def _handle_ping(event: dict) -> dict:
@@ -1228,6 +1308,8 @@ def handler(event: dict, context: Any) -> dict:
         return _handle_profile_snapshot(event)
     elif path.endswith("/api/profile") and method == "GET":
         return _handle_get_profile(event)
+    elif path.endswith("/api/suggestions") and method == "GET":
+        return _handle_suggestions(event)
     elif path.endswith("/api/ping") and method == "POST":
         return _handle_ping(event)
     elif path.endswith("/api/usage") and method == "GET":

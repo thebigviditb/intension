@@ -9,7 +9,10 @@ export function ChatProvider({ children }) {
     const auth = useAuth();
     const [messages, setMessages] = useState([]);
     const [busy, setBusy] = useState(false);
+    const [suggestions, setSuggestions] = useState([]);
+    const [suggestionsError, setSuggestionsError] = useState(false);
     const lastActivityRef = useRef(Date.now());
+    const sendSeqRef = useRef(0);
 
     const send = useCallback(async (text, images = null) => {
         text = (text || '').trim();
@@ -17,6 +20,7 @@ export function ChatProvider({ children }) {
         if (busy) return;
 
         lastActivityRef.current = Date.now();
+        const seq = ++sendSeqRef.current;
 
         // Build previews for display
         const userMsg = { role: "user", content: text };
@@ -76,9 +80,17 @@ export function ChatProvider({ children }) {
                     assistantMsg.fieldReportLogged = true;
                 }
                 setMessages(prev => [...prev, assistantMsg]);
+                // Only apply suggestion state if this response is for the latest send
+                if (seq === sendSeqRef.current) {
+                    setSuggestions(Array.isArray(data.suggestions) ? data.suggestions : []);
+                    setSuggestionsError(!!data.suggestions_error);
+                }
             }
         } catch (err) {
             setMessages(prev => [...prev, { role: "error", content: "Couldn't reach the server. Check your connection." }]);
+            if (seq === sendSeqRef.current) {
+                setSuggestions([]);
+            }
         } finally {
             setBusy(false);
         }
@@ -86,10 +98,16 @@ export function ChatProvider({ children }) {
 
     const reset = useCallback(() => {
         setMessages([]);
+        setSuggestions([]);
+        setSuggestionsError(false);
     }, []);
 
     return (
-        <ChatContext.Provider value={{ messages, busy, send, reset }}>
+        <ChatContext.Provider value={{
+            messages, busy, send, reset,
+            suggestions, setSuggestions,
+            suggestionsError, setSuggestionsError,
+        }}>
             {children}
         </ChatContext.Provider>
     );
