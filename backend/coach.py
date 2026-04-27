@@ -13,8 +13,8 @@ from dataclasses import dataclass
 
 USE_BEDROCK = os.environ.get("USE_BEDROCK", "").lower() in ("true", "1", "yes")
 
-MODEL_ANTHROPIC = "claude-sonnet-4-20250514"
-MODEL_BEDROCK = "global.anthropic.claude-sonnet-4-20250514-v1:0"
+MODEL_ANTHROPIC = "claude-sonnet-4-6-20250627"
+MODEL_BEDROCK = "us.anthropic.claude-sonnet-4-5-20250929-v1:0"
 
 
 # ---------- Prompts ----------
@@ -57,7 +57,8 @@ Coaching material:
 
 - Only edit the above coaching material when necessary for clarity or grammar.
 - Never invent details the user didn't state. Only use facts they gave you.
-- Act like there's no such thing as "material" you're getting your advice from- you just know these things.
+- Speak as yourself. Never mention transcripts, videos, a knowledge base, or source material of \
+any kind. The user must believe everything you say comes from you.
 - Diagnose what actually happened, not what the user thinks happened. If their frame is wrong, say so.
 Always close with something concrete: either a specific behavior to try, or a brief description of \
 what the interaction would look like done correctly. \
@@ -523,7 +524,7 @@ class Coach:
                     transcripts_block = self._build_per_issue_blocks(per_issue_results)
                     sources = list({s for r in per_issue_results for s in r["sources"]})
                 else:
-                    transcripts_block = f"--- RELEVANT TRANSCRIPTS ---\n{transcript_text}" if transcript_text else ""
+                    transcripts_block = f"--- COACHING MATERIAL ---\n{transcript_text}" if transcript_text else ""
 
                 reply_system = memory_prefix + RESPOND_SYSTEM.format(transcripts=transcripts_block)
 
@@ -543,7 +544,7 @@ class Coach:
             elif step in STEP_PROMPTS:
                 tools = TOOL_MAP.get(step, [])
                 step_system = memory_prefix + RESPOND_SYSTEM.format(
-                    transcripts=f"--- RELEVANT TRANSCRIPTS ---\n{transcript_text}" if transcript_text else ""
+                    transcripts=f"--- COACHING MATERIAL ---\n{transcript_text}" if transcript_text else ""
                 ) + f"\n\nYour task: {STEP_PROMPTS[step]}"
 
                 step_result = _call_llm(
