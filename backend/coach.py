@@ -534,7 +534,6 @@ class Coach:
                 system=SUGGESTIONS_SYSTEM,
                 messages=[{"role": "user", "content": snippet}],
                 max_tokens=256,
-                use_haiku=True,
             )
             usage = result["usage"]
             data = _parse_json(result["text"])

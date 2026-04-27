@@ -1125,7 +1125,6 @@ def _handle_suggestions(event: dict) -> dict:
             system=BLANK_SUGGESTIONS_SYSTEM,
             messages=[{"role": "user", "content": "\n\n".join(user_data_parts)}],
             max_tokens=256,
-            use_haiku=True,
         )
         data = _parse_json(result["text"])
         raw = data.get("suggestions", [])
