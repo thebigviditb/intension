@@ -1,15 +1,24 @@
 .suggestions-bar {
     display: flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     gap: 0.5rem;
     margin-bottom: 0.5rem;
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
+    scrollbar-width: thin;
+}
+
+.suggestions-bar::-webkit-scrollbar {
+    height: 4px;
+}
+
+.suggestions-bar::-webkit-scrollbar-thumb {
+    background: var(--border);
+    border-radius: 2px;
 }
 
 .suggestion-chip {
-    display: inline-block;
-    max-width: 22ch;
+    flex-shrink: 0;
     padding: 0.4rem 0.85rem;
     background: transparent;
     color: var(--accent);
@@ -19,8 +28,6 @@
     line-height: 1.2;
     font-weight: 500;
     white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
     cursor: pointer;
     transition: background 0.15s, color 0.15s;
 }
@@ -33,13 +40,4 @@
 .suggestion-chip:disabled {
     opacity: 0.5;
     cursor: not-allowed;
-}
-
-@media (max-width: 600px) {
-    .suggestions-bar {
-        flex-wrap: nowrap;
-    }
-    .suggestion-chip {
-        flex-shrink: 0;
-    }
 }
