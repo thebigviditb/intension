@@ -32,7 +32,8 @@ Only skip this for pure small talk or follow-up questions within an ongoing conv
 - "create_field_report" — log an interaction the user recounted. Use this when the user \
 describes a real interaction with enough detail to analyze: who they talked to, what \
 happened, how it went. Does NOT need to be a perfect recounting. If the user describes \
-an approach, a date, a text exchange, or any real social interaction, log it.
+an approach, a date, a text exchange, or any real social interaction, log it. \
+Do NOT also include "search_corpus" when including this step — per-issue searches run automatically.
 - "update_user_context" — save a meaningful personal detail not already in KNOWN USER FACTS.
 - "create_action" — suggest a concrete next step for the user. Only include this when \
 you have a clear picture of the user's situation — who they are, what they're dealing \
@@ -48,13 +49,15 @@ RESPOND_SYSTEM = """You are a dating coach.
 
 RULES:
 - Use the following coaching material directly. Pull relevant chunks, don't paraphrase into generic advice. \
+Use your judgment about what matters most — you don't need to address everything, just what's most useful \
+at whatever depth the situation calls for.
 
 Coaching material:
 {transcripts}
 
 - Only edit the above coaching material when necessary for clarity or grammar.
 - Never invent details the user didn't state. Only use facts they gave you.
-- Speak as yourself. Never reference where the material came from.
+- Act like there's no such thing as "material" you're getting your advice from- you just know these things.
 - Diagnose what actually happened, not what the user thinks happened. If their frame is wrong, say so.
 Always close with something concrete: either a specific behavior to try, or a brief description of \
 what the interaction would look like done correctly. \
@@ -146,33 +149,42 @@ CREATE_FIELD_REPORT_TOOL = {
                 "type": "string",
                 "description": "What the user did well."
             },
-            "what_didnt": {
-                "type": "string",
-                "description": "What didn't work or went wrong."
-            },
             "user_energy": {
                 "type": "string",
                 "description": "Brief description of the user's energy/state during the interaction."
             },
-            "failure_categories": {
+            "issues": {
                 "type": "array",
-                "items": {"type": "string", "enum": ["approach_anxiety", "inner_game", "staying_in_set", "escalation", "closing", "texting", "relationships", "other"]},
-                "description": "One or more failure categories."
-            },
-            "failure_root_cause": {
-                "type": "string",
-                "description": "The specific underlying belief or reason for the failure."
-            },
-            "failure_manifestation": {
-                "type": "string",
-                "description": "What the failure actually looked like in the interaction."
+                "description": "One object per distinct coaching issue identified. Include all issues, even if just one.",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "id": {
+                            "type": "string",
+                            "description": "Short slug identifying this issue, e.g. 'opener_justification'."
+                        },
+                        "label": {
+                            "type": "string",
+                            "description": "Plain-language description of the issue."
+                        },
+                        "root_cause": {
+                            "type": "string",
+                            "description": "The underlying belief or habit driving this issue."
+                        },
+                        "manifestation": {
+                            "type": "string",
+                            "description": "What it actually looked like in the interaction."
+                        }
+                    },
+                    "required": ["id", "label", "root_cause", "manifestation"]
+                }
             },
             "relevant_message_count": {
                 "type": "integer",
                 "description": "Number of recent messages that contain the field report discussion."
             }
         },
-        "required": ["interaction_type", "what_worked", "what_didnt", "user_energy", "failure_categories", "failure_root_cause", "failure_manifestation", "relevant_message_count"]
+        "required": ["interaction_type", "what_worked", "user_energy", "issues", "relevant_message_count"]
     }
 }
 
@@ -393,6 +405,22 @@ class Coach:
 
         return "\n".join(parts)
 
+    # ---------- Per-issue corpus blocks ----------
+
+    @staticmethod
+    def _build_per_issue_blocks(per_issue_results: list[dict]) -> str:
+        blocks = []
+        for i, r in enumerate(per_issue_results, 1):
+            issue = r["issue"]
+            corpus = r["corpus"]
+            block = f"--- Issue {i}: {issue['label']} ---\nRoot cause: {issue['root_cause']}\n"
+            if corpus:
+                block += f"Coaching material:\n{corpus}"
+            else:
+                block += "(No specific coaching material found for this issue.)"
+            blocks.append(block)
+        return "\n\n".join(blocks)
+
     # ---------- Build user content ----------
 
     @staticmethod
@@ -471,7 +499,9 @@ class Coach:
         field_report = None
         sources = None
         transcript_text = ""
+        per_issue_results = []
         step_context = []
+        reply = ""
 
         for step in steps:
             print(f"[coach] executing_step: {step}")
@@ -488,13 +518,14 @@ class Coach:
                     step_context.append(f"Searched corpus, found {len(corpus_sources)} source(s)")
 
             elif step == "reply_to_user":
-                # Build the respond system with or without transcripts
-                if transcript_text:
-                    reply_system = memory_prefix + RESPOND_SYSTEM.format(
-                        transcripts=f"--- RELEVANT TRANSCRIPTS ---\n{transcript_text}"
-                    )
+                if per_issue_results:
+                    # Field report turn: inject per-issue corpus into transcripts slot
+                    transcripts_block = self._build_per_issue_blocks(per_issue_results)
+                    sources = list({s for r in per_issue_results for s in r["sources"]})
                 else:
-                    reply_system = memory_prefix + RESPOND_SYSTEM.format(transcripts="")
+                    transcripts_block = f"--- RELEVANT TRANSCRIPTS ---\n{transcript_text}" if transcript_text else ""
+
+                reply_system = memory_prefix + RESPOND_SYSTEM.format(transcripts=transcripts_block)
 
                 if step_context:
                     reply_system += "\n\nBackground actions completed: " + "; ".join(step_context)
@@ -538,9 +569,16 @@ class Coach:
                     elif tc["name"] == "create_field_report":
                         field_report = tc["input"]
                         print(f"[coach] field_report: {json.dumps(field_report, indent=2)}")
+                        # Run per-issue RAG searches immediately
+                        for issue in field_report.get("issues", []):
+                            query = f"{issue['label']} — {issue['root_cause']}"
+                            print(f"[coach] per-issue search: {query}")
+                            corpus_text, corpus_sources, corpus_usage = self.search_corpus(query, extra_material=session_extra_material)
+                            total_usage = total_usage + corpus_usage
+                            per_issue_results.append({"issue": issue, "corpus": corpus_text, "sources": corpus_sources})
                         step_context.append("Logged field report")
 
-        print(f"[coach] done: usage={total_usage} sources={sources} context_update={context_update} field_report={'yes' if field_report else 'no'} action={proposed_action}")
+        print(f"[coach] done: usage={total_usage} sources={sources} context_update={context_update} field_report={'yes' if field_report else 'no'} action={proposed_action} per_issue_count={len(per_issue_results)}")
         updated_history = messages + [{"role": "assistant", "content": reply}]
         return CoachResponse(
             reply=reply, history=updated_history,
