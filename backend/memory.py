@@ -33,7 +33,7 @@ def load_memory(user_id: str) -> dict:
     """
     table = _get_memory_table()
     if not table:
-        return {"current_session": [], "last_updated": 0, "onboarding": {}, "user_context": []}
+        return {"current_session": [], "last_updated": 0, "onboarding": {}, "user_context": [], "joined_at": 0, "session_extra_material": ""}
     try:
         resp = table.get_item(Key={"user_id": user_id})
         item = resp.get("Item", {})
