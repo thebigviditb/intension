@@ -15,6 +15,8 @@ USE_BEDROCK = os.environ.get("USE_BEDROCK", "").lower() in ("true", "1", "yes")
 
 MODEL_ANTHROPIC = "claude-sonnet-4-6-20250627"
 MODEL_BEDROCK = "us.anthropic.claude-sonnet-4-5-20250929-v1:0"
+MODEL_HAIKU_ANTHROPIC = "claude-haiku-4-5-20251001"
+MODEL_HAIKU_BEDROCK = "us.anthropic.claude-haiku-4-5-20251001-v1:0"
 
 
 # ---------- Prompts ----------
@@ -85,6 +87,63 @@ STEP_PROMPTS = {
     "update_user_context": "Based on the conversation, call update_user_context with any new meaningful personal detail the user revealed.",
     "create_action": "Based on the conversation, call propose_action with a concrete, specific next step for the user.",
 }
+
+SUGGESTIONS_SYSTEM = """You generate short follow-up prompts ("chips") that appear above the chat input to help the user keep momentum.
+
+You will see the user's most recent message and the coach's reply. Your job:
+
+1. Decide whether 3 short follow-up chips would actually help the user keep momentum here.
+   GOOD fits: replies that explain a concept the user might want to drill into; replies giving multi-pronged advice the user might want concrete examples of; replies that introduce a new idea or framework.
+   BAD fits: replies that ask the user a clarifying question (the user needs to answer, not be prompted further); one-shot acknowledgements; replies that already exhaustively answered with no obvious follow-up.
+
+2. If a BAD fit, return {"suggestions": []}.
+
+3. If a GOOD fit, return exactly 3 chips. Each chip:
+   - Written as the USER would phrase a follow-up to the coach (first person, casual)
+   - Concrete and specific to THIS reply, not generic
+   - At most 60 characters
+   - No surrounding quotes, no numbering, no markdown
+   - Examples of good shape: "Explain how to read her energy", "What do you mean by 'tension'?", "Give me a concrete opener I could use", "How do I know when to escalate?"
+
+Return STRICT JSON only, no prose: {"suggestions": ["...", "...", "..."]} or {"suggestions": []}"""
+
+BLANK_SUGGESTIONS_SYSTEM = """You generate 3 short conversation starters that appear as clickable chips on a blank chat screen, helping the user begin a session.
+
+You will see the user's profile (onboarding answers, known facts, recent field-report themes). Your job: produce exactly 3 starters the user is likely to actually want to send right now.
+
+Rules for each starter:
+- Written as the USER would type the opening message (first person, casual)
+- At most 60 characters
+- No surrounding quotes, no numbering, no markdown
+- Mix of: (a) one drawing on a recurring theme from their field reports — but generalize, never quote names or specific quotes; (b) one advancing their stated goal; (c) one general but on-tone opener.
+- If you have very little to work with, lean on the goal/blocker from onboarding rather than inventing details.
+
+PRIVACY: never include specific names, locations, or verbatim quotes from field reports. Generalize to themes only.
+
+Return STRICT JSON only, no prose: {"suggestions": ["...", "...", "..."]}"""
+
+
+def _validate_suggestions(raw: list) -> list[str]:
+    """Return a sanitized list of at most 3 suggestion strings.
+
+    Drops items longer than 80 chars or containing control chars; strips whitespace
+    and surrounding quotes. Returns [] for any invalid input.
+    """
+    if not isinstance(raw, list):
+        return []
+    out = []
+    for item in raw:
+        if not isinstance(item, str):
+            continue
+        s = item.strip().strip('"').strip("'").strip()
+        if not s or len(s) > 80:
+            continue
+        if any(c in s for c in ("\n", "\r", "\t")):
+            continue
+        out.append(s)
+        if len(out) == 3:
+            break
+    return out
 
 
 # ---------- Tool definitions ----------
@@ -234,6 +293,8 @@ class CoachResponse:
     context_update: str | None = None
     field_report: dict | None = None
     session_extra_material: str = ""
+    suggestions: list[str] | None = None
+    suggestions_error: bool = False
 
 
 # ---------- LLM call ----------
@@ -247,7 +308,7 @@ def _create_client(api_key: str | None = None):
         return anthropic.Anthropic(api_key=api_key) if api_key else anthropic.Anthropic()
 
 
-def _call_llm(client, system: str, messages: list[dict], max_tokens: int, tools: list | None = None) -> dict:
+def _call_llm(client, system: str, messages: list[dict], max_tokens: int, tools: list | None = None, use_haiku: bool = False) -> dict:
     """Returns {"text": str, "tool_calls": list[dict], "usage": LLMUsage}."""
     usage = LLMUsage()
 
@@ -261,7 +322,7 @@ def _call_llm(client, system: str, messages: list[dict], max_tokens: int, tools:
         if tools:
             body["tools"] = tools
         response = client.invoke_model(
-            modelId=MODEL_BEDROCK,
+            modelId=MODEL_HAIKU_BEDROCK if use_haiku else MODEL_BEDROCK,
             contentType="application/json",
             accept="application/json",
             body=json.dumps(body),
@@ -271,7 +332,7 @@ def _call_llm(client, system: str, messages: list[dict], max_tokens: int, tools:
         u = result.get("usage", {})
         usage = LLMUsage(input_tokens=u.get("input_tokens", 0), output_tokens=u.get("output_tokens", 0))
     else:
-        kwargs = {"model": MODEL_ANTHROPIC, "max_tokens": max_tokens, "system": system, "messages": messages}
+        kwargs = {"model": MODEL_HAIKU_ANTHROPIC if use_haiku else MODEL_ANTHROPIC, "max_tokens": max_tokens, "system": system, "messages": messages}
         if tools:
             kwargs["tools"] = tools
         response = client.messages.create(**kwargs)
@@ -453,6 +514,44 @@ class Coach:
                             return block["text"]
         return ""
 
+    # ---------- Suggestions (post-reply chips) ----------
+
+    def _generate_suggestions(self, user_message: str, reply: str) -> tuple[list[str] | None, bool, LLMUsage]:
+        """Generate up to 3 follow-up chip prompts calibrated to the assistant's reply.
+
+        Returns (suggestions, error_flag, usage):
+          - (list, False, usage) on success (list may be empty if model judged no fit)
+          - (None, True, usage) on any failure (LLM exception, parse failure, validation
+            wiped a non-empty model output)
+        """
+        snippet = (
+            f"Most recent user message:\n{user_message.strip()[:1500]}\n\n"
+            f"Coach reply:\n{reply.strip()[:3000]}"
+        )
+        try:
+            result = _call_llm(
+                self.client,
+                system=SUGGESTIONS_SYSTEM,
+                messages=[{"role": "user", "content": snippet}],
+                max_tokens=256,
+            )
+            usage = result["usage"]
+            data = _parse_json(result["text"])
+            raw = data.get("suggestions", [])
+            if not isinstance(raw, list):
+                return None, True, usage
+            if len(raw) == 0:
+                # Model judged no fit — legitimate empty.
+                return [], False, usage
+            cleaned = _validate_suggestions(raw)
+            if not cleaned:
+                # Model returned items but none survived validation → failure.
+                return None, True, usage
+            return cleaned, False, usage
+        except Exception as e:
+            print(f"[coach] suggestions_error: {e}")
+            return None, True, LLMUsage()
+
     # ---------- Public API ----------
 
     def handle_turn(self, history: list[dict], user_message: str, images: list[dict] | None = None, onboarding: dict | None = None, user_context: list[str] | None = None, session_extra_material: str = "") -> CoachResponse:
@@ -579,6 +678,15 @@ class Coach:
                             per_issue_results.append({"issue": issue, "corpus": corpus_text, "sources": corpus_sources})
                         step_context.append("Logged field report")
 
+        # Step 3: Append generate_suggestions (always runs after reply, model decides fit)
+        suggestions = None
+        suggestions_error = False
+        if reply:
+            print("[coach] executing_step: generate_suggestions (appended)")
+            suggestions, suggestions_error, sugg_usage = self._generate_suggestions(user_message, reply)
+            total_usage = total_usage + sugg_usage
+            print(f"[coach] suggestions: {suggestions} error={suggestions_error}")
+
         print(f"[coach] done: usage={total_usage} sources={sources} context_update={context_update} field_report={'yes' if field_report else 'no'} action={proposed_action} per_issue_count={len(per_issue_results)}")
         updated_history = messages + [{"role": "assistant", "content": reply}]
         return CoachResponse(
@@ -587,4 +695,6 @@ class Coach:
             usage=total_usage, sources=sources, context_update=context_update,
             field_report=field_report,
             session_extra_material=session_extra_material,
+            suggestions=suggestions,
+            suggestions_error=suggestions_error,
         )

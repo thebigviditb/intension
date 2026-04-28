@@ -1,0 +1,65 @@
+.suggestions-bar-wrap {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    margin-bottom: 0.5rem;
+}
+
+.suggestions-bar {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-wrap: nowrap;
+    gap: 0.5rem;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: thin;
+}
+
+.suggestions-bar::-webkit-scrollbar {
+    height: 4px;
+}
+
+.suggestions-bar::-webkit-scrollbar-thumb {
+    background: var(--border);
+    border-radius: 2px;
+}
+
+.suggestion-chip {
+    flex-shrink: 0;
+    padding: 0.4rem 0.85rem;
+    background: transparent;
+    color: var(--accent);
+    border: 1px solid var(--accent);
+    border-radius: 999px;
+    font-size: 0.82rem;
+    line-height: 1.2;
+    font-weight: 500;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background 0.15s, color 0.15s;
+}
+
+.suggestion-chip:hover:not(:disabled) {
+    background: var(--accent);
+    color: var(--bg);
+}
+
+.suggestion-chip:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.suggestions-affordance {
+    flex-shrink: 0;
+    width: 16px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--accent);
+    opacity: 0.6;
+}
+
+.suggestions-affordance.hidden {
+    visibility: hidden;
+}
