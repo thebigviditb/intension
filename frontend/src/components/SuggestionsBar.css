@@ -1,12 +1,16 @@
 .suggestions-bar-wrap {
-    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    margin-bottom: 0.5rem;
 }
 
 .suggestions-bar {
+    flex: 1;
+    min-width: 0;
     display: flex;
     flex-wrap: nowrap;
     gap: 0.5rem;
-    margin-bottom: 0.5rem;
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
     scrollbar-width: thin;
@@ -47,25 +51,15 @@
 }
 
 .suggestions-affordance {
-    position: absolute;
-    top: 50%;
-    transform: translateY(-60%);
-    width: 18px;
-    height: 100%;
+    flex-shrink: 0;
+    width: 16px;
     display: flex;
     align-items: center;
     justify-content: center;
-    pointer-events: none;
     color: var(--accent);
-    opacity: 0.55;
+    opacity: 0.6;
 }
 
-.suggestions-affordance.left {
-    left: 0;
-    background: linear-gradient(to right, var(--bg) 30%, rgba(0, 0, 0, 0));
-}
-
-.suggestions-affordance.right {
-    right: 0;
-    background: linear-gradient(to left, var(--bg) 30%, rgba(0, 0, 0, 0));
+.suggestions-affordance.hidden {
+    visibility: hidden;
 }
