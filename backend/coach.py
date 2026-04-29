@@ -37,10 +37,6 @@ happened, how it went. Does NOT need to be a perfect recounting. If the user des
 an approach, a date, a text exchange, or any real social interaction, log it. \
 Do NOT also include "search_corpus" when including this step — per-issue searches run automatically.
 - "update_user_context" — save a meaningful personal detail not already in KNOWN USER FACTS.
-- "create_action" — suggest a concrete next step for the user. Only include this when \
-you have a clear picture of the user's situation — who they are, what they're dealing \
-with, and why. Do not include if you're still building that picture. If your reply will \
-ask a clarifying question, do not include this step.
 - "reply_to_user" — generate the text response (always last).
 
 If the message is too vague to act on, plan only ["reply_to_user"] with nothing else.
@@ -85,7 +81,6 @@ Output plain text only."""
 STEP_PROMPTS = {
     "create_field_report": "Based on the conversation, populate the create_field_report tool with details of the interaction the user recounted.",
     "update_user_context": "Based on the conversation, call update_user_context with any new meaningful personal detail the user revealed.",
-    "create_action": "Based on the conversation, call propose_action with a concrete, specific next step for the user.",
 }
 
 SUGGESTIONS_SYSTEM = """You generate short follow-up prompts ("chips") that appear above the chat input to help the user keep momentum.
@@ -126,6 +121,17 @@ Also produce exactly 3 short reply chips the user might tap to respond. Each chi
 
 Return STRICT JSON only, no prose:
 {"content": "...", "suggestions": ["...", "...", "..."]}"""
+
+ACTION_DECISION_SYSTEM = """You are the planner agent for an AI dating coach, deciding ONE thing: did the coach's reply just close on a concrete next step the user can act on before the next conversation?
+
+You will see the user's last message and the coach's reply. If the reply ends on a specific, doable behavior (e.g. "send her this text tonight", "approach one woman at the gym tomorrow", "ask her about X when she replies"), call propose_action with that action — use the wording from the reply, do not invent or rephrase into something the coach didn't say.
+
+Do NOT call propose_action if:
+- the reply is a clarifying question to the user
+- the reply is exploratory, validating, or purely diagnostic
+- the reply describes what a successful interaction would look like in the abstract, rather than asking the user to do something specific
+
+If unsure, do not call the tool."""
 
 BLANK_SUGGESTIONS_SYSTEM = """You generate 3 short conversation starters that appear as clickable chips on a blank chat screen, helping the user begin a session.
 
@@ -271,7 +277,6 @@ CREATE_FIELD_REPORT_TOOL = {
 TOOL_MAP = {
     "create_field_report": [CREATE_FIELD_REPORT_TOOL],
     "update_user_context": [UPDATE_USER_CONTEXT_TOOL],
-    "create_action": [PROPOSE_ACTION_TOOL],
 }
 
 
@@ -592,6 +597,37 @@ class Coach:
 
     # ---------- Suggestions (post-reply chips) ----------
 
+    def _plan_action_from_reply(self, user_message: str, reply: str) -> tuple[str | None, int | None, LLMUsage]:
+        """Decide whether the coach's reply warrants an action card.
+
+        Runs after reply_to_user. Uses the same default model as the upfront planner.
+        Returns (action_text, estimated_minutes, usage); first two are None if no card.
+        """
+        user_block = (
+            f"USER'S LAST MESSAGE:\n{user_message.strip()[:1500]}\n\n"
+            f"COACH'S REPLY:\n{reply.strip()[:3000]}"
+        )
+        try:
+            result = _call_llm(
+                self.client,
+                system=ACTION_DECISION_SYSTEM,
+                messages=[{"role": "user", "content": user_block}],
+                max_tokens=256,
+                tools=[PROPOSE_ACTION_TOOL],
+            )
+            usage = result["usage"]
+            for tc in result.get("tool_calls", []):
+                if tc["name"] == "propose_action":
+                    return (
+                        tc["input"].get("action"),
+                        tc["input"].get("estimated_minutes"),
+                        usage,
+                    )
+            return None, None, usage
+        except Exception as e:
+            print(f"[coach] action_decision_error: {e}")
+            return None, None, LLMUsage()
+
     def _generate_suggestions(self, user_message: str, reply: str) -> tuple[list[str] | None, bool, LLMUsage]:
         """Generate up to 3 follow-up chip prompts calibrated to the assistant's reply.
 
@@ -735,11 +771,7 @@ class Coach:
 
                 for tc in tool_calls:
                     print(f"[coach] tool_call: {tc['name']}")
-                    if tc["name"] == "propose_action":
-                        proposed_action = tc["input"].get("action")
-                        estimated_minutes = tc["input"].get("estimated_minutes")
-                        step_context.append(f"Suggested action: {proposed_action}")
-                    elif tc["name"] == "update_user_context":
+                    if tc["name"] == "update_user_context":
                         context_update = tc["input"].get("fact")
                         step_context.append(f"Updated user context: {context_update}")
                     elif tc["name"] == "create_field_report":
@@ -754,7 +786,14 @@ class Coach:
                             per_issue_results.append({"issue": issue, "corpus": corpus_text, "sources": corpus_sources})
                         step_context.append("Logged field report")
 
-        # Step 3: Append generate_suggestions (always runs after reply, model decides fit)
+        # Step 3: Phase-2 planner — decide if the reply warrants an action card
+        if reply:
+            print("[coach] executing_step: action_decision (post-reply)")
+            proposed_action, estimated_minutes, decision_usage = self._plan_action_from_reply(user_message, reply)
+            total_usage = total_usage + decision_usage
+            print(f"[coach] action_decision: action={proposed_action!r} minutes={estimated_minutes}")
+
+        # Step 4: Append generate_suggestions (always runs after reply, model decides fit)
         suggestions = None
         suggestions_error = False
         if reply:
