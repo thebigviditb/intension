@@ -61,7 +61,7 @@ export default function SettingsPage() {
                     <div className="settings-danger-card">
                         <div className="settings-danger-info">
                             <strong>Reset account</strong>
-                            <p>Deletes all coaching memory, conversation history, and actions. This cannot be undone. Your account and login will remain.</p>
+                            <p>Wipes coaching memory, onboarding answers, conversation history, actions, and field reports. The next time you sign in you'll be a brand new user. This cannot be undone. Your login email stays.</p>
                         </div>
                         {resetDone ? (
                             <div className="settings-reset-done">Account reset. Start fresh.</div>
@@ -78,7 +78,7 @@ export default function SettingsPage() {
                 <div className="modal-backdrop" onClick={() => setShowModal(false)}>
                     <div className="modal-card" onClick={e => e.stopPropagation()}>
                         <h3>Are you sure?</h3>
-                        <p>This will delete all context and actions. This cannot be undone.</p>
+                        <p>This deletes your memory, onboarding, conversations, actions, and field reports. You'll be onboarded again on the next sign-in. This cannot be undone.</p>
                         <div className="modal-actions">
                             <button className="settings-btn danger" onClick={handleReset} disabled={resetting}>
                                 {resetting ? 'Resetting...' : 'Yes, delete everything'}

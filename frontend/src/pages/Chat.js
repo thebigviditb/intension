@@ -28,7 +28,7 @@ export default function ChatPage() {
         }
     }, [chat.messages, chat.busy]);
 
-    // Check onboarding status
+    // Load profile (onboarding status + current session messages) on mount
     useEffect(() => {
         (async () => {
             try {
@@ -37,19 +37,19 @@ export default function ChatPage() {
                 const res = await fetch(`${API_BASE}/api/profile`, {
                     headers: { Authorization: `Bearer ${token}` },
                 });
-                if (res.ok) {
-                    const data = await res.json();
-                    setOnboarded(!!data.onboarding?.completed);
-                }
+                if (!res.ok) return;
+                const data = await res.json();
+                setOnboarded(!!data.onboarding?.completed);
+                if (Array.isArray(data.messages)) chat.seedMessages(data.messages);
             } catch (e) {
                 setOnboarded(null);
             }
         })();
-    }, [auth]);
+    }, [auth]); // eslint-disable-line react-hooks/exhaustive-deps
 
-    // Blank-conversation suggestions: fetch when chat is empty
+    // Starter suggestions: fetch when the user hasn't sent a message yet
     useEffect(() => {
-        if (chat.messages.length !== 0) return;
+        if (chat.messages.some(m => m.role === 'user')) return;
         let cancelled = false;
         (async () => {
             try {

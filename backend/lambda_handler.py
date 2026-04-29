@@ -815,12 +815,12 @@ def _handle_usage(event: dict) -> dict:
 
 # ---------- Onboarding ----------
 
-VALID_DATING_METHODS = {"cold_approach", "dating_apps", "social_circles"}
-VALID_BLOCKERS = {
-    "not_the_type", "nothing_lands", "things_fizzle",
-    "grow_relationship", "generating_attraction", "other"
-}
-VALID_GOALS = {"monogamous", "casual", "social_dynamics", "other"}
+MAX_NAME_LEN = 50
+MAX_FREE_TEXT_LEN = 1000
+
+
+def _strip_controls(s: str) -> str:
+    return "".join(ch for ch in s if ch in ("\n", "\t") or ord(ch) >= 0x20)
 
 
 def _handle_onboard(event: dict) -> dict:
@@ -828,7 +828,6 @@ def _handle_onboard(event: dict) -> dict:
     if not user:
         return _response(401, {"error": "Sign in required."})
 
-    # Check if already onboarded
     mem = memory.load_memory(user["user_id"])
     if mem.get("onboarding", {}).get("completed"):
         return _response(409, {"error": "Onboarding already completed."})
@@ -842,32 +841,24 @@ def _handle_onboard(event: dict) -> dict:
     except (json.JSONDecodeError, ValueError):
         return _response(400, {"error": "Invalid JSON body."})
 
-    # Validate
-    dating_methods = data.get("dating_methods", [])
-    if not isinstance(dating_methods, list) or not all(m in VALID_DATING_METHODS for m in dating_methods):
-        return _response(400, {"error": "Invalid dating methods."})
-    if not dating_methods:
-        return _response(400, {"error": "Select at least one dating method."})
+    name = _strip_controls(str(data.get("name", "")).replace("\n", " ").replace("\t", " ")).strip()
+    if not name:
+        return _response(400, {"error": "Please tell us your name."})
+    if len(name) > MAX_NAME_LEN:
+        return _response(400, {"error": f"Name must be {MAX_NAME_LEN} characters or fewer."})
 
-    blocker = data.get("blocker", "")
-    if blocker not in VALID_BLOCKERS:
-        return _response(400, {"error": "Invalid blocker selection."})
-    blocker_other = ""
-    if blocker == "other":
-        blocker_other = data.get("blocker_other", "").strip()[:200]
-        if not blocker_other:
-            return _response(400, {"error": "Please specify your blocker."})
+    situation = _strip_controls(str(data.get("situation", ""))).strip()
+    if not situation:
+        return _response(400, {"error": "Please describe your dating situation."})
+    if len(situation) > MAX_FREE_TEXT_LEN:
+        return _response(400, {"error": f"Situation must be {MAX_FREE_TEXT_LEN} characters or fewer."})
 
-    goal = data.get("goal", "")
-    if goal not in VALID_GOALS:
-        return _response(400, {"error": "Invalid goal selection."})
-    goal_other = ""
-    if goal == "other":
-        goal_other = data.get("goal_other", "").strip()[:200]
-        if not goal_other:
-            return _response(400, {"error": "Please specify your goal."})
+    frustration = _strip_controls(str(data.get("frustration", ""))).strip()
+    if not frustration:
+        return _response(400, {"error": "Please describe what's frustrating you."})
+    if len(frustration) > MAX_FREE_TEXT_LEN:
+        return _response(400, {"error": f"Frustration must be {MAX_FREE_TEXT_LEN} characters or fewer."})
 
-    # Save onboarding
     table = memory._get_memory_table()
     if not table:
         return _response(500, {"error": "Storage not configured."})
@@ -875,11 +866,9 @@ def _handle_onboard(event: dict) -> dict:
     now = int(time.time())
     onboarding = {
         "completed": True,
-        "dating_methods": dating_methods,
-        "blocker": blocker,
-        "blocker_other": blocker_other,
-        "goal": goal,
-        "goal_other": goal_other,
+        "name": name,
+        "situation": situation,
+        "frustration": frustration,
         "completed_at": now,
     }
 
@@ -893,7 +882,22 @@ def _handle_onboard(event: dict) -> dict:
         print(f"Failed to save onboarding: {e}")
         return _response(500, {"error": "Failed to save onboarding."})
 
-    return _response(200, {"onboarding": onboarding})
+    opening_payload = None
+    try:
+        coach = get_coach()
+        opening = coach.generate_opening_message(onboarding)
+        if opening and opening.get("content"):
+            current_session = list(mem.get("current_session") or [])
+            current_session.append({"role": "assistant", "content": opening["content"]})
+            memory.save_memory(user["user_id"], current_session)
+            opening_payload = {
+                "content": opening["content"],
+                "suggestions": opening.get("suggestions") or [],
+            }
+    except Exception as e:
+        print(f"[onboard] opening_message_error: {e}")
+
+    return _response(200, {"onboarding": onboarding, "opening": opening_payload})
 
 
 def _handle_get_profile(event: dict) -> dict:
@@ -903,10 +907,16 @@ def _handle_get_profile(event: dict) -> dict:
 
     mem = memory.load_memory(user["user_id"])
     onboarding = mem.get("onboarding", {"completed": False})
+    messages = [
+        {"role": m.get("role"), "content": m.get("content", "")}
+        for m in (mem.get("current_session") or [])
+        if m.get("role") in ("user", "assistant") and isinstance(m.get("content"), str)
+    ]
 
     return _response(200, {
         "email": user["email"],
         "onboarding": onboarding,
+        "messages": messages,
     })
 
 
@@ -1250,6 +1260,21 @@ def _handle_account_reset(event: dict) -> dict:
                     batch.delete_item(Key={"user_id": item["user_id"], "action_id": item["action_id"]})
     except Exception as e:
         print(f"Failed to delete actions: {e}")
+
+    # Delete all field reports
+    try:
+        fr_table = get_field_reports_table()
+        if fr_table:
+            resp = fr_table.query(
+                KeyConditionExpression="user_id = :uid",
+                ExpressionAttributeValues={":uid": user_id},
+                ProjectionExpression="user_id, field_report_id",
+            )
+            with fr_table.batch_writer() as batch:
+                for item in resp.get("Items", []):
+                    batch.delete_item(Key={"user_id": item["user_id"], "field_report_id": item["field_report_id"]})
+    except Exception as e:
+        print(f"Failed to delete field reports: {e}")
 
     # Delete rate limit entry
     try:

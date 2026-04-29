@@ -102,9 +102,15 @@ export function ChatProvider({ children }) {
         setSuggestionsError(false);
     }, []);
 
+    const seedMessages = useCallback((initialMessages) => {
+        if (!Array.isArray(initialMessages) || initialMessages.length === 0) return;
+        // Only seed if the client doesn't already have a conversation in flight
+        setMessages(prev => prev.length === 0 ? initialMessages : prev);
+    }, []);
+
     return (
         <ChatContext.Provider value={{
-            messages, busy, send, reset,
+            messages, busy, send, reset, seedMessages,
             suggestions, setSuggestions,
             suggestionsError, setSuggestionsError,
         }}>
