@@ -122,16 +122,18 @@ Also produce exactly 3 short reply chips the user might tap to respond. Each chi
 Return STRICT JSON only, no prose:
 {"content": "...", "suggestions": ["...", "...", "..."]}"""
 
-ACTION_DECISION_SYSTEM = """You are the planner agent for an AI dating coach, deciding ONE thing: did the coach's reply just close on a concrete next step the user can act on before the next conversation?
+ACTION_DECISION_SYSTEM = """You are the planner agent for an AI dating coach, deciding ONE thing: did the coach's reply give the user a concrete next step they can act on before the next conversation?
 
-You will see the user's last message and the coach's reply. If the reply ends on a specific, doable behavior (e.g. "send her this text tonight", "approach one woman at the gym tomorrow", "ask her about X when she replies"), call propose_action with that action — use the wording from the reply, do not invent or rephrase into something the coach didn't say.
+You will see the user's last message and the coach's reply. If the reply describes a specific, doable behavior (e.g. "ask for directions and then leave", "send her this text tonight", "approach one woman at the gym tomorrow"), call propose_action with that action. If the reply lays out multiple levels or options, pick the single simplest, most immediate one to surface as the card. Ground the wording in the reply — do not invent actions the reply didn't suggest.
 
-Do NOT call propose_action if:
-- the reply is a clarifying question to the user
-- the reply is exploratory, validating, or purely diagnostic
-- the reply describes what a successful interaction would look like in the abstract, rather than asking the user to do something specific
+It's fine — and common — for the reply to also ask a clarifying question alongside concrete actions. The clarifying question by itself does NOT disqualify a card. If a concrete action is in the reply, extract it.
 
-If unsure, do not call the tool."""
+Do NOT call propose_action only when the reply contains no concrete behavior at all:
+- a pure clarifying question with no suggested action
+- pure validation or abstract diagnosis with no "try this"
+- only describes what a successful interaction would look like in the abstract, without asking the user to do something specific
+
+If unsure but the reply contains anything actionable, prefer extracting it."""
 
 BLANK_SUGGESTIONS_SYSTEM = """You generate 3 short conversation starters that appear as clickable chips on a blank chat screen, helping the user begin a session.
 
