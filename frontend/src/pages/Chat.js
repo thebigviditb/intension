@@ -40,7 +40,7 @@ export default function ChatPage() {
                 if (!res.ok) return;
                 const data = await res.json();
                 setOnboarded(!!data.onboarding?.completed);
-                if (Array.isArray(data.messages)) chat.seedMessages(data.messages);
+                if (auth.sessionRestored && Array.isArray(data.messages)) chat.seedMessages(data.messages);
             } catch (e) {
                 setOnboarded(null);
             }

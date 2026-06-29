@@ -28,6 +28,7 @@ function useAuthInternal() {
     const [user, setUser] = useState(null);        // { email, userId }
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState(null);
+    const [sessionRestored, setSessionRestored] = useState(false);
 
     // Check for existing session on mount
     useEffect(() => {
@@ -47,6 +48,7 @@ function useAuthInternal() {
             }
             const payload = session.getIdToken().decodePayload();
             setUser({ email: payload.email, userId: payload.sub });
+            setSessionRestored(true);
             setLoading(false);
         });
     }, []);
@@ -152,6 +154,7 @@ function useAuthInternal() {
         loading,
         error,
         setError,
+        sessionRestored,
         getIdToken,
         signUp,
         confirmSignUp,
