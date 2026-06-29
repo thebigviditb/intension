@@ -123,6 +123,7 @@ function useAuthInternal() {
         if (cognitoUser) cognitoUser.signOut();
         setUser(null);
         setError(null);
+        setSessionRestored(false);
     }, []);
 
     const forgotPassword = useCallback((email) => {
