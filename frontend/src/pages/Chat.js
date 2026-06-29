@@ -45,7 +45,7 @@ export default function ChatPage() {
                 setOnboarded(null);
             }
         })();
-    }, [auth]); // eslint-disable-line react-hooks/exhaustive-deps
+    }, [auth?.user?.userId]); // eslint-disable-line react-hooks/exhaustive-deps
 
     // Starter suggestions: fetch when the user hasn't sent a message yet
     useEffect(() => {
