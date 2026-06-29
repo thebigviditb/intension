@@ -13,6 +13,7 @@ export function ChatProvider({ children }) {
     const [suggestionsError, setSuggestionsError] = useState(false);
     const lastActivityRef = useRef(Date.now());
     const sendSeqRef = useRef(0);
+    const suppressNextSeedRef = useRef(false);
 
     const send = useCallback(async (text, images = null) => {
         text = (text || '').trim();
@@ -100,9 +101,14 @@ export function ChatProvider({ children }) {
         setMessages([]);
         setSuggestions([]);
         setSuggestionsError(false);
+        suppressNextSeedRef.current = true;
     }, []);
 
     const seedMessages = useCallback((initialMessages) => {
+        if (suppressNextSeedRef.current) {
+            suppressNextSeedRef.current = false;
+            return;
+        }
         if (!Array.isArray(initialMessages) || initialMessages.length === 0) return;
         // Only seed if the client doesn't already have a conversation in flight
         setMessages(prev => prev.length === 0 ? initialMessages : prev);
