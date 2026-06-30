@@ -28,6 +28,7 @@ function useAuthInternal() {
     const [user, setUser] = useState(null);        // { email, userId }
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState(null);
+    const [sessionRestored, setSessionRestored] = useState(false);
 
     // Check for existing session on mount
     useEffect(() => {
@@ -47,6 +48,11 @@ function useAuthInternal() {
             }
             const payload = session.getIdToken().decodePayload();
             setUser({ email: payload.email, userId: payload.sub });
+            // Only restore session history on an explicit page reload (F5 / Cmd+R).
+            // Fresh tab, first-time load, and SPA signIn flows all have type 'navigate',
+            // which means they should start with an empty chat even if tokens exist.
+            const navType = performance?.getEntriesByType?.('navigation')?.[0]?.type;
+            if (navType === 'reload') setSessionRestored(true);
             setLoading(false);
         });
     }, []);
@@ -121,6 +127,7 @@ function useAuthInternal() {
         if (cognitoUser) cognitoUser.signOut();
         setUser(null);
         setError(null);
+        setSessionRestored(false);
     }, []);
 
     const forgotPassword = useCallback((email) => {
@@ -152,6 +159,7 @@ function useAuthInternal() {
         loading,
         error,
         setError,
+        sessionRestored,
         getIdToken,
         signUp,
         confirmSignUp,

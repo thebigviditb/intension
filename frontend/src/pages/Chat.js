@@ -40,12 +40,12 @@ export default function ChatPage() {
                 if (!res.ok) return;
                 const data = await res.json();
                 setOnboarded(!!data.onboarding?.completed);
-                if (Array.isArray(data.messages)) chat.seedMessages(data.messages);
+                if (auth.sessionRestored && Array.isArray(data.messages)) chat.seedMessages(data.messages);
             } catch (e) {
                 setOnboarded(null);
             }
         })();
-    }, [auth]); // eslint-disable-line react-hooks/exhaustive-deps
+    }, [auth?.user?.userId]); // eslint-disable-line react-hooks/exhaustive-deps
 
     // Starter suggestions: fetch when the user hasn't sent a message yet
     useEffect(() => {
