@@ -48,7 +48,11 @@ function useAuthInternal() {
             }
             const payload = session.getIdToken().decodePayload();
             setUser({ email: payload.email, userId: payload.sub });
-            setSessionRestored(true);
+            // Only restore session history on an explicit page reload (F5 / Cmd+R).
+            // Fresh tab, first-time load, and SPA signIn flows all have type 'navigate',
+            // which means they should start with an empty chat even if tokens exist.
+            const navType = performance?.getEntriesByType?.('navigation')?.[0]?.type;
+            if (navType === 'reload') setSessionRestored(true);
             setLoading(false);
         });
     }, []);
