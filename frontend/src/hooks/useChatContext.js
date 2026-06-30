@@ -13,6 +13,10 @@ export function ChatProvider({ children }) {
     const [suggestionsError, setSuggestionsError] = useState(false);
     const lastActivityRef = useRef(Date.now());
     const sendSeqRef = useRef(0);
+    // true = next send should signal a new session to the backend.
+    // Set to false when session messages are restored via seedMessages (page refresh).
+    // Reset to true on signOut (via reset()).
+    const isNewSessionRef = useRef(true);
 
     const send = useCallback(async (text, images = null) => {
         text = (text || '').trim();
@@ -43,8 +47,9 @@ export function ChatProvider({ children }) {
             if (images && images.length > 0) {
                 payload.images = images;
             }
-            if (messages.length === 0) {
+            if (isNewSessionRef.current) {
                 payload.new_session = true;
+                isNewSessionRef.current = false;
             }
 
             const res = await fetch(API_URL, {
@@ -100,12 +105,15 @@ export function ChatProvider({ children }) {
         setMessages([]);
         setSuggestions([]);
         setSuggestionsError(false);
+        isNewSessionRef.current = true;
     }, []);
 
     const seedMessages = useCallback((initialMessages) => {
         if (!Array.isArray(initialMessages) || initialMessages.length === 0) return;
         // Only seed if the client doesn't already have a conversation in flight
         setMessages(prev => prev.length === 0 ? initialMessages : prev);
+        // Restoring a session — the next send should continue it, not clear it
+        isNewSessionRef.current = false;
     }, []);
 
     return (
