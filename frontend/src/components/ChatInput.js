@@ -45,6 +45,10 @@ async function processFile(file) {
     canvas.width = w;
     canvas.height = h;
     const ctx = canvas.getContext('2d');
+    // JPEG has no alpha: without this, transparent regions of a PNG render black
+    // and swallow any text sitting on them.
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, w, h);
     ctx.drawImage(img, 0, 0, w, h);
     const dataUrl = canvas.toDataURL('image/jpeg', JPEG_QUALITY);
     return {

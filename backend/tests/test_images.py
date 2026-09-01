@@ -377,7 +377,6 @@ class TestImageMemoryStorage:
         mock_coach.handle_turn.return_value = CoachResponse(
             reply="I can see the screenshot.",
             history=[],
-            action="MATCHED",
         )
         mock_coach.client = MagicMock()
 
@@ -398,7 +397,7 @@ class TestImageMemoryStorage:
 
             # Check what was saved to memory
             mock_save.assert_called_once()
-            saved_session = mock_save.call_args[0][2]  # third arg = current_session
+            saved_session = mock_save.call_args[0][1]  # second arg = current_session
             user_msg = saved_session[0]
             assert user_msg["role"] == "user"
             assert user_msg["content"] == "[sent an image]"
@@ -413,7 +412,6 @@ class TestImageMemoryStorage:
         mock_coach.handle_turn.return_value = CoachResponse(
             reply="Got it.",
             history=[],
-            action="MATCHED",
         )
         mock_coach.client = MagicMock()
 
@@ -432,7 +430,7 @@ class TestImageMemoryStorage:
             result = lambda_handler.handler(event, None)
             assert result["statusCode"] == 200
 
-            saved_session = mock_save.call_args[0][2]
+            saved_session = mock_save.call_args[0][1]
             user_msg = saved_session[0]
             assert user_msg["content"] == "what went wrong here?"
             assert TINY_PNG_B64 not in json.dumps(saved_session)
@@ -446,7 +444,6 @@ class TestImageMemoryStorage:
         mock_coach.handle_turn.return_value = CoachResponse(
             reply="Analyzing...",
             history=[],
-            action="MATCHED",
         )
         mock_coach.client = MagicMock()
 
@@ -469,3 +466,77 @@ class TestImageMemoryStorage:
             assert call_kwargs[1]["images"] is not None
             assert len(call_kwargs[1]["images"]) == 1
             assert call_kwargs[1]["images"][0]["media_type"] == "image/png"
+
+
+# ---------- Image content reaching the coach's prompts ----------
+
+class TestImageContextPlumbing:
+    """The screenshot's contents must reach the reply prompt — on the turn it was sent
+    and on every later turn of the session (history stores text only)."""
+
+    @staticmethod
+    def _patched_coach(calls):
+        from backend import coach as C
+
+        def fake_call_llm(client, system, messages, max_tokens, tools=None, use_haiku=False):
+            calls.append({"system": system, "messages": messages})
+            if "image transcription" in system.lower():
+                return {"text": "Her: hey stranger\nMe: hey! how was your weekend",
+                        "tool_calls": [], "usage": C.LLMUsage()}
+            if system.endswith(C.PLAN_SYSTEM):
+                return {"text": '{"plan": ["reply_to_user"]}', "tool_calls": [], "usage": C.LLMUsage()}
+            if system == C.SUGGESTIONS_SYSTEM:
+                return {"text": '{"suggestions": []}', "tool_calls": [], "usage": C.LLMUsage()}
+            return {"text": "Reply text.", "tool_calls": [], "usage": C.LLMUsage()}
+
+        return C, fake_call_llm
+
+    def test_transcription_reaches_reply_prompt_on_send_turn(self):
+        calls = []
+        C, fake = self._patched_coach(calls)
+        with patch.object(C, "_call_llm", fake), patch.object(C, "_create_client", lambda api_key=None: object()):
+            result = C.Coach().handle_turn([], "", images=[{"media_type": "image/png", "data": TINY_PNG_B64}])
+
+        reply_systems = [c["system"] for c in calls
+                         if "image transcription" not in c["system"].lower()
+                         and not c["system"].endswith(C.PLAN_SYSTEM)]
+        assert any("hey stranger" in s for s in reply_systems)
+        assert "hey stranger" in result.session_extra_material
+
+    def test_transcription_persists_on_later_text_only_turn(self):
+        calls = []
+        C, fake = self._patched_coach(calls)
+        history = [{"role": "user", "content": "[sent an image]"},
+                   {"role": "assistant", "content": "Reply text."}]
+        with patch.object(C, "_call_llm", fake), patch.object(C, "_create_client", lambda api_key=None: object()):
+            C.Coach().handle_turn(history, "what should I say back?", images=None,
+                                  session_extra_material="Her: hey stranger\nMe: hey!")
+        assert any("hey stranger" in c["system"] for c in calls)
+
+    def test_post_reply_planners_get_screenshot_for_image_only_turn(self):
+        calls = []
+        C, fake = self._patched_coach(calls)
+        with patch.object(C, "_call_llm", fake), patch.object(C, "_create_client", lambda api_key=None: object()):
+            C.Coach().handle_turn([], "", images=[{"media_type": "image/png", "data": TINY_PNG_B64}])
+
+        sugg = [c for c in calls if c["system"] == C.SUGGESTIONS_SYSTEM][0]
+        assert "hey stranger" in sugg["messages"][0]["content"]
+
+    def test_extract_query_does_not_reuse_older_message(self):
+        from backend.coach import Coach
+        messages = [
+            {"role": "user", "content": "old question about a bar"},
+            {"role": "assistant", "content": "..."},
+            {"role": "user", "content": [{"type": "image", "source": {}}]},
+        ]
+        assert Coach._extract_query(messages) == ""
+
+    def test_session_material_capped_keeping_newest(self):
+        calls = []
+        C, fake = self._patched_coach(calls)
+        big = "x" * (C.MAX_SESSION_EXTRA_MATERIAL + 5000)
+        with patch.object(C, "_call_llm", fake), patch.object(C, "_create_client", lambda api_key=None: object()):
+            result = C.Coach().handle_turn([], "hi", images=[{"media_type": "image/png", "data": TINY_PNG_B64}],
+                                           session_extra_material=big)
+        assert len(result.session_extra_material) <= C.MAX_SESSION_EXTRA_MATERIAL
+        assert "hey stranger" in result.session_extra_material

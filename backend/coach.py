@@ -78,6 +78,22 @@ For each image:
 If there are multiple images, separate your output for each with "---".
 Output plain text only."""
 
+IMAGE_CONTEXT_TEMPLATE = """
+
+--- SCREENSHOTS THE USER SHARED IN THIS SESSION ---
+The user attached image(s) during this conversation. What follows is the full contents of \
+each one, oldest first. Treat this as something the user showed you directly: you have seen \
+these screenshots. When a text conversation is included, read it closely and reference or \
+quote specific messages when they matter. Never mention "transcription", "description", \
+"image text", or that this was provided to you as text.
+
+{material}
+--- END SCREENSHOTS ---
+"""
+
+# Cap on accumulated per-session image text kept in memory (DynamoDB item size + prompt bloat).
+MAX_SESSION_EXTRA_MATERIAL = 24000
+
 STEP_PROMPTS = {
     "create_field_report": "Based on the conversation, populate the create_field_report tool with details of the interaction the user recounted.",
     "update_user_context": "Based on the conversation, call update_user_context with any new meaningful personal detail the user revealed.",
@@ -586,6 +602,11 @@ class Coach:
 
     @staticmethod
     def _extract_query(messages: list[dict]) -> str:
+        """Text of the most recent user message. Empty if that message was images-only.
+
+        Deliberately does NOT fall back to older user messages: for an image-only turn
+        that would search the corpus using a stale question from an earlier turn.
+        """
         for m in reversed(messages):
             if m.get("role") == "user":
                 content = m.get("content", "")
@@ -595,6 +616,7 @@ class Coach:
                     for block in content:
                         if isinstance(block, dict) and block.get("type") == "text":
                             return block["text"]
+                return ""
         return ""
 
     # ---------- Suggestions (post-reply chips) ----------
@@ -678,12 +700,32 @@ class Coach:
         print(f"[coach] message: {str(user_message)[:200]}")
         print(f"[coach] history_len: {len(history)} memory_prefix_len: {len(memory_prefix)}")
 
-        # Describe images and accumulate into session_extra_material (not added to history)
+        # Describe images and accumulate into session_extra_material. The raw image blocks
+        # only live in this turn's message (history stores text only), so the transcription
+        # is what keeps the screenshot available on every later turn of the session.
+        image_description = ""
         if images:
             image_description, img_usage = self._describe_images(images)
             total_usage = total_usage + img_usage
             separator = "\n\n---\n\n" if session_extra_material else ""
             session_extra_material = session_extra_material + separator + image_description
+            if len(session_extra_material) > MAX_SESSION_EXTRA_MATERIAL:
+                # Keep the most recent material.
+                session_extra_material = session_extra_material[-MAX_SESSION_EXTRA_MATERIAL:]
+
+        # Every prompt that reasons about the conversation gets the screenshot contents.
+        image_block = (
+            IMAGE_CONTEXT_TEMPLATE.format(material=session_extra_material)
+            if session_extra_material else ""
+        )
+        if image_block:
+            memory_prefix = memory_prefix + image_block
+
+        # What the post-reply planners see as "the user's message". For an image-only turn
+        # the text is empty, so stand in the screenshot contents.
+        effective_user_message = user_message
+        if not (user_message or "").strip() and image_description:
+            effective_user_message = f"[Sent screenshot(s) only]\n{image_description}"
 
         # Step 1: Get plan
         plan_result = _call_llm(
@@ -722,8 +764,14 @@ class Coach:
 
             if step == "search_corpus":
                 query = self._extract_query(messages)
+                search_extra = session_extra_material
+                if not query.strip() and image_description:
+                    # Image-only turn: search on what the screenshot actually says,
+                    # and don't repeat it again as extra material.
+                    query = image_description[:2000]
+                    search_extra = ""
                 print(f"[coach] search_query: {query}")
-                corpus_text, corpus_sources, corpus_usage = self.search_corpus(query, extra_material=session_extra_material)
+                corpus_text, corpus_sources, corpus_usage = self.search_corpus(query, extra_material=search_extra)
                 total_usage = total_usage + corpus_usage
                 print(f"[coach] search_results: {len(corpus_sources)} sources, {len(corpus_text)} chars")
                 if corpus_text:
@@ -791,7 +839,7 @@ class Coach:
         # Step 3: Phase-2 planner — decide if the reply warrants an action card
         if reply:
             print("[coach] executing_step: action_decision (post-reply)")
-            proposed_action, estimated_minutes, decision_usage = self._plan_action_from_reply(user_message, reply)
+            proposed_action, estimated_minutes, decision_usage = self._plan_action_from_reply(effective_user_message, reply)
             total_usage = total_usage + decision_usage
             print(f"[coach] action_decision: action={proposed_action!r} minutes={estimated_minutes}")
 
@@ -800,7 +848,7 @@ class Coach:
         suggestions_error = False
         if reply:
             print("[coach] executing_step: generate_suggestions (appended)")
-            suggestions, suggestions_error, sugg_usage = self._generate_suggestions(user_message, reply)
+            suggestions, suggestions_error, sugg_usage = self._generate_suggestions(effective_user_message, reply)
             total_usage = total_usage + sugg_usage
             print(f"[coach] suggestions: {suggestions} error={suggestions_error}")
 
