@@ -1,0 +1,418 @@
+.hiw-page {
+    height: 100vh;
+    overflow-y: auto;
+    background: var(--bg);
+    color: var(--text);
+}
+
+/* Topbar */
+
+.hiw-topbar {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 0.8rem clamp(1.1rem, 4vw, 3rem);
+    background: rgba(10, 10, 10, 0.82);
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--border);
+}
+
+.hiw-brand {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    font-size: 0.95rem;
+    font-weight: 650;
+    letter-spacing: -0.01em;
+}
+
+.hiw-brand-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--accent);
+}
+
+.hiw-topbar-right {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+}
+
+.hiw-topbar-crumb {
+    font-size: 0.85rem;
+    color: var(--text-faint);
+}
+
+.hiw-topbar-link {
+    font-size: 0.85rem;
+    color: var(--text-muted);
+    transition: color 0.15s ease;
+}
+
+.hiw-topbar-link:hover {
+    color: var(--text);
+}
+
+/* Layout */
+
+.hiw-content {
+    max-width: 1440px;
+    margin: 0 auto;
+    padding: 0 clamp(1.1rem, 4vw, 3rem) 6rem;
+}
+
+.hiw-section {
+    padding: 3.75rem 0;
+    border-top: 1px solid var(--border);
+}
+
+.hiw-h2 {
+    font-size: 0.76rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.14em;
+    color: var(--accent);
+    margin-bottom: 1.4rem;
+}
+
+.hiw-lead {
+    font-size: 1rem;
+    color: var(--text-muted);
+    max-width: 46rem;
+    margin: -0.65rem 0 2rem;
+}
+
+/* Hero */
+
+.hiw-hero {
+    display: grid;
+    grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
+    gap: clamp(2rem, 6vw, 5rem);
+    align-items: end;
+    padding: clamp(3.5rem, 8vw, 6rem) 0 4rem;
+}
+
+.hiw-hero-title {
+    font-size: clamp(2.4rem, 6.5vw, 4.6rem);
+    font-weight: 800;
+    letter-spacing: -0.035em;
+    line-height: 1.02;
+    margin-bottom: 1.25rem;
+}
+
+.hiw-hero-sub {
+    font-size: clamp(1.02rem, 1.5vw, 1.25rem);
+    color: var(--text-muted);
+    max-width: 40rem;
+}
+
+.hiw-hero-facts {
+    display: grid;
+    gap: 0.9rem;
+    padding-bottom: 0.4rem;
+}
+
+.hiw-hero-facts > div {
+    display: grid;
+    grid-template-columns: 6.5rem 1fr;
+    gap: 0.75rem;
+    align-items: baseline;
+    padding-bottom: 0.9rem;
+    border-bottom: 1px solid var(--border);
+}
+
+.hiw-hero-facts dt {
+    font-size: 0.72rem;
+    text-transform: uppercase;
+    letter-spacing: 0.1em;
+    color: var(--text-faint);
+}
+
+.hiw-hero-facts dd {
+    margin: 0;
+    font-size: 0.9rem;
+    font-weight: 550;
+    color: var(--text);
+}
+
+/* Steps */
+
+.hiw-steps {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 2rem clamp(1.5rem, 3vw, 3rem);
+}
+
+.hiw-step-num {
+    font-size: 0.8rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    color: var(--accent);
+    margin-bottom: 0.6rem;
+}
+
+.hiw-step h3 {
+    font-size: 1.02rem;
+    font-weight: 650;
+    letter-spacing: -0.01em;
+    margin-bottom: 0.45rem;
+}
+
+.hiw-step p {
+    font-size: 0.92rem;
+    color: var(--text-muted);
+}
+
+/* Diagram */
+
+.hiw-diagram-scroll {
+    overflow-x: auto;
+    padding-bottom: 0.5rem;
+}
+
+.hiw-diagram {
+    display: block;
+    width: 100%;
+    min-width: 940px;
+    height: auto;
+}
+
+/* Lifecycle */
+
+.hiw-lifecycle {
+    list-style: none;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+    gap: 1.6rem clamp(1.5rem, 3vw, 2.75rem);
+}
+
+.hiw-lifecycle li {
+    display: grid;
+    grid-template-columns: 1.6rem 1fr;
+    gap: 0.75rem;
+    align-items: start;
+}
+
+.hiw-lifecycle-num {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.6rem;
+    height: 1.6rem;
+    border-radius: 50%;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    font-size: 0.72rem;
+    font-weight: 700;
+    color: var(--accent);
+}
+
+.hiw-lifecycle strong {
+    display: block;
+    font-size: 0.95rem;
+    font-weight: 650;
+    margin-bottom: 0.28rem;
+}
+
+.hiw-lifecycle p {
+    font-size: 0.89rem;
+    color: var(--text-muted);
+}
+
+/* Technical detail */
+
+.hiw-stack {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(19rem, 1fr));
+    gap: 1rem;
+}
+
+.hiw-stack-card {
+    padding: 1.4rem 1.5rem 1.5rem;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+}
+
+.hiw-stack-label {
+    font-size: 1rem;
+    font-weight: 650;
+    letter-spacing: -0.01em;
+    padding-bottom: 0.9rem;
+    margin-bottom: 1.1rem;
+    border-bottom: 1px solid var(--border);
+}
+
+.hiw-stack-item {
+    margin-bottom: 1.05rem;
+}
+
+.hiw-stack-item:last-child {
+    margin-bottom: 0;
+}
+
+.hiw-stack-item dt {
+    font-size: 0.86rem;
+    font-weight: 600;
+    color: var(--accent);
+    margin-bottom: 0.25rem;
+}
+
+.hiw-stack-item dd {
+    margin: 0;
+    font-size: 0.88rem;
+    color: var(--text-muted);
+}
+
+/* CTA */
+
+.hiw-cta-section {
+    padding: 4.5rem 0 0;
+    border-top: 1px solid var(--border);
+    text-align: center;
+}
+
+.hiw-cta-headline {
+    font-size: clamp(1.6rem, 4vw, 2.3rem);
+    font-weight: 750;
+    letter-spacing: -0.02em;
+    margin-bottom: 1.5rem;
+}
+
+.hiw-ctas {
+    display: flex;
+    gap: 0.7rem;
+    justify-content: center;
+    flex-wrap: wrap;
+}
+
+.hiw-btn {
+    padding: 0.72rem 1.6rem;
+    border-radius: 999px;
+    font-size: 0.92rem;
+    font-weight: 600;
+    transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.hiw-btn.small {
+    padding: 0.45rem 1.05rem;
+    font-size: 0.85rem;
+}
+
+.hiw-btn.primary {
+    background: var(--accent);
+    color: #0a0a0a;
+}
+
+.hiw-btn.primary:hover {
+    background: var(--accent-hover);
+}
+
+.hiw-btn.secondary {
+    border: 1px solid var(--border);
+    color: var(--text-muted);
+}
+
+.hiw-btn.secondary:hover {
+    border-color: var(--text-faint);
+    color: var(--text);
+}
+
+/* Responsive */
+
+@media (max-width: 1000px) {
+    .hiw-hero {
+        grid-template-columns: 1fr;
+        align-items: start;
+        gap: 2.5rem;
+    }
+
+    .hiw-steps {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 640px) {
+    .hiw-steps {
+        grid-template-columns: 1fr;
+    }
+
+    .hiw-topbar-crumb {
+        display: none;
+    }
+
+    .hiw-section {
+        padding: 2.75rem 0;
+    }
+}
+
+/* Skip to technical details */
+
+.hiw-hero-actions {
+    margin-top: 1.9rem;
+}
+
+.hiw-skip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.6rem 1.2rem;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    font-size: 0.87rem;
+    font-weight: 550;
+    color: var(--text-muted);
+    transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
+}
+
+.hiw-skip:hover {
+    background: var(--surface);
+    border-color: var(--text-faint);
+    color: var(--text);
+}
+
+.hiw-skip svg {
+    width: 14px;
+    height: 14px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+/* Divider marking where the technical half begins */
+
+.hiw-tech-divider {
+    display: flex;
+    align-items: center;
+    gap: 1.1rem;
+    padding: 3.25rem 0 0;
+    scroll-margin-top: 4rem;
+}
+
+.hiw-tech-divider span {
+    font-size: 0.72rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.16em;
+    color: var(--text-faint);
+    white-space: nowrap;
+}
+
+.hiw-tech-divider::after {
+    content: '';
+    flex: 1;
+    height: 1px;
+    background: var(--border);
+}
+
+/* The divider already separates this block, so drop the doubled rule. */
+.hiw-tech-divider + .hiw-section {
+    border-top: none;
+}

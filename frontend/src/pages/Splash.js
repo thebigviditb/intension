@@ -17,21 +17,26 @@ const CAROUSEL_QUESTIONS = [
     "Why does playing hard to get work?",
 ];
 
-const STATS = [
+const STEPS = [
     {
-        number: "1 in 4",
-        text: "young men feel lonely every single day",
-        source: "Gallup World Poll, 2024",
+        t: 'You notice a problem',
+        d: "Something keeps going wrong in the same place. Maybe you close too early, or the conversation dies at the same beat every time.",
     },
     {
-        number: "53%",
-        text: "of single men avoid approaching women out of fear of being seen as creepy",
-        source: "YouGov, 2023",
+        t: 'Talk about it',
+        d: 'Describe what happened, or paste the screenshots. The more honest you are, the more there is to work with.',
     },
     {
-        number: "2%",
-        text: "match rate for men on dating apps. Women get 8x more.",
-        source: "SwipeStats, 7,000+ profiles",
+        t: 'Get feedback',
+        d: 'Specific to that exchange and to your history — not a listicle. One concrete thing to change, with a time estimate.',
+    },
+    {
+        t: 'Go try it for real',
+        d: 'It lands in your Actions list only if you accept it. Then you go have the actual interaction.',
+    },
+    {
+        t: 'Repeat',
+        d: 'Report back. The result gets logged, the profile sharpens, and the next sticking point comes into focus.',
     },
 ];
 
@@ -40,12 +45,23 @@ function useOnScreen(ref, threshold = 0.3) {
     useEffect(() => {
         const el = ref.current;
         if (!el) return;
+        if (typeof IntersectionObserver === 'undefined') {
+            setVisible(true);
+            return;
+        }
         const observer = new IntersectionObserver(
             ([entry]) => { if (entry.isIntersecting) setVisible(true); },
             { threshold }
         );
         observer.observe(el);
-        return () => observer.disconnect();
+        // The reveal is decoration; the copy is not. If the observer never
+        // delivers (it doesn't fire reliably inside this scroll container),
+        // show the content anyway rather than leaving it at opacity 0.
+        const fallback = setTimeout(() => setVisible(true), 1800);
+        return () => {
+            observer.disconnect();
+            clearTimeout(fallback);
+        };
     }, [ref, threshold]);
     return visible;
 }
@@ -54,12 +70,8 @@ export default function SplashPage() {
     const navigate = useNavigate();
     const [index, setIndex] = useState(0);
     const [fading, setFading] = useState(false);
-    const statRefs = [useRef(null), useRef(null), useRef(null)];
-    const statVisible = [
-        useOnScreen(statRefs[0]),
-        useOnScreen(statRefs[1]),
-        useOnScreen(statRefs[2]),
-    ];
+    const exampleRef = useRef(null);
+    const exampleVisible = useOnScreen(exampleRef, 0.15);
 
     useEffect(() => {
         const interval = setInterval(() => {
@@ -74,6 +86,15 @@ export default function SplashPage() {
 
     return (
         <div className="splash-page">
+            <nav className="splash-nav">
+                <button className="splash-nav-link" onClick={() => navigate('/how-it-works')}>
+                    How it works
+                </button>
+                <button className="splash-nav-link" onClick={() => navigate('/auth?mode=signin')}>
+                    Sign in
+                </button>
+            </nav>
+
             {/* Screen 1: Hero */}
             <section className="splash-hero">
                 <div className="splash-content">
@@ -89,31 +110,51 @@ export default function SplashPage() {
                 </div>
             </section>
 
-            {/* Screen 2: Stats */}
-            <section className="splash-stats-section">
-                <h2 className="splash-stats-headline">
-                    Dating is a skill.<br />
-                    InTension meets you where you are.
+            {/* Screen 2: What it is */}
+            <section className="splash-what">
+                <h2 className="splash-what-headline">
+                    A social skills coach that actually knows you.
                 </h2>
-                <div className="splash-stats">
-                    {STATS.map((stat, i) => (
-                        <div
-                            key={i}
-                            ref={statRefs[i]}
-                            className={`splash-stat ${statVisible[i] ? 'visible' : ''}`}
-                            style={{ transitionDelay: `${i * 0.15}s` }}
-                        >
-                            <div className="splash-stat-number">{stat.number}</div>
-                            <div className="splash-stat-text">{stat.text}</div>
-                            <div className="splash-stat-source">{stat.source}</div>
-                        </div>
-                    ))}
+
+                <div
+                    ref={exampleRef}
+                    className={`splash-timeline ${exampleVisible ? 'visible' : ''}`}
+                >
+                    {/* Runs edge to edge and fades out both ends, so the run reads
+                        as a slice of something continuous rather than a list. */}
+                    <span className="splash-timeline-track" aria-hidden="true" />
+                    <ol className="splash-timeline-steps">
+                        {STEPS.map((step, i) => (
+                            <li
+                                key={step.t}
+                                className="splash-timeline-step"
+                                style={{ transitionDelay: `${i * 0.1}s` }}
+                            >
+                                <span
+                                    className={`splash-timeline-dot${i === STEPS.length - 1 ? ' loop' : ''}`}
+                                    aria-hidden="true"
+                                >
+                                    {i === STEPS.length - 1 && (
+                                        <svg viewBox="0 0 24 24">
+                                            <path d="M21 12a9 9 0 1 1-3.5-7.1" />
+                                            <path d="M21 3v5h-5" />
+                                        </svg>
+                                    )}
+                                </span>
+                                <div className="splash-timeline-t">{step.t}</div>
+                                <p className="splash-timeline-d">{step.d}</p>
+                            </li>
+                        ))}
+                    </ol>
                 </div>
             </section>
 
             {/* Screen 3: CTA */}
             <section className="splash-cta-section">
-                <h2 className="splash-cta-headline">If any of this sounds like you, we have solutions.</h2>
+                <h2 className="splash-cta-headline">
+                    Warning: InTension is only made for people who take action and
+                    want immediate results.
+                </h2>
                 <div className="splash-ctas">
                     <button className="splash-btn primary" onClick={() => navigate('/auth')}>
                         Get started
@@ -122,6 +163,9 @@ export default function SplashPage() {
                         Sign in
                     </button>
                 </div>
+                <button className="splash-how-link" onClick={() => navigate('/how-it-works')}>
+                    How it works
+                </button>
             </section>
         </div>
     );

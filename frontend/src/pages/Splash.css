@@ -80,67 +80,137 @@
 
 /* Screen 2: Stats */
 
-.splash-stats-section {
+.splash-what {
     min-height: 100vh;
     display: flex;
     flex-direction: column;
-    align-items: center;
     justify-content: center;
-    padding: 4rem 2rem;
+    padding: 5rem 0;
     scroll-snap-align: start;
 }
 
-.splash-stats-headline {
-    font-size: clamp(1.5rem, 4vw, 2.25rem);
-    font-weight: 600;
-    letter-spacing: -0.02em;
+.splash-what-headline {
+    /* One line at every width: nowrap plus a viewport-scaled size. */
+    font-size: clamp(0.95rem, 3.4vw, 2.9rem);
+    font-weight: 750;
+    letter-spacing: -0.03em;
+    line-height: 1.15;
+    white-space: nowrap;
     text-align: center;
-    color: var(--text);
-    margin-bottom: 4rem;
-    line-height: 1.3;
+    padding: 0 1rem;
 }
 
-.splash-stats {
-    display: flex;
-    flex-direction: column;
-    gap: 3rem;
-    max-width: 500px;
+/* Timeline — full-bleed, reads as one turn of a repeating cycle */
+
+.splash-timeline {
+    position: relative;
     width: 100%;
+    margin-top: clamp(3rem, 7vw, 5.5rem);
 }
 
-.splash-stat {
+.splash-timeline-track {
+    position: absolute;
+    top: 8px;
+    left: 0;
+    right: 0;
+    height: 1px;
+    background: var(--accent);
+    opacity: 0.45;
+    /* Fading both ends implies the line continues past the screen and comes back. */
+    -webkit-mask-image: linear-gradient(to right, transparent, #000 9%, #000 91%, transparent);
+    mask-image: linear-gradient(to right, transparent, #000 9%, #000 91%, transparent);
+}
+
+.splash-timeline-steps {
+    position: relative;
+    list-style: none;
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    padding: 0 clamp(1.25rem, 5vw, 4rem);
+}
+
+.splash-timeline-step {
+    padding-right: clamp(1rem, 2.5vw, 2.5rem);
     opacity: 0;
-    transform: translateY(30px);
+    transform: translateY(14px);
     transition: opacity 0.6s ease, transform 0.6s ease;
 }
 
-.splash-stat.visible {
+.splash-timeline.visible .splash-timeline-step {
     opacity: 1;
-    transform: translateY(0);
+    transform: none;
 }
 
-.splash-stat-number {
-    font-size: clamp(2.5rem, 6vw, 3.5rem);
-    font-weight: 800;
-    letter-spacing: -0.02em;
-    color: var(--accent);
-    line-height: 1;
-    margin-bottom: 0.4rem;
+.splash-timeline-dot {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    margin-bottom: 1.3rem;
+    border-radius: 50%;
+    background: var(--bg);
+    /* Punches a clean gap in the track behind it. */
+    box-shadow: 0 0 0 5px var(--bg);
 }
 
-.splash-stat-text {
-    font-size: clamp(1rem, 2.5vw, 1.15rem);
-    color: var(--text);
-    line-height: 1.5;
-    margin-bottom: 0.3rem;
+.splash-timeline-dot::before {
+    content: '';
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    background: var(--accent);
 }
 
-.splash-stat-source {
-    font-size: 0.7rem;
-    color: var(--text-faint);
+.splash-timeline-dot.loop::before {
+    display: none;
 }
 
-/* Screen 3: CTA */
+.splash-timeline-dot.loop svg {
+    width: 18px;
+    height: 18px;
+    fill: none;
+    stroke: var(--accent);
+    stroke-width: 2.2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.splash-timeline-t {
+    font-size: clamp(0.95rem, 1.35vw, 1.12rem);
+    font-weight: 650;
+    letter-spacing: -0.01em;
+    margin-bottom: 0.5rem;
+}
+
+.splash-timeline-d {
+    font-size: 0.88rem;
+    color: var(--text-muted);
+    max-width: 22rem;
+}
+
+@media (max-width: 900px) {
+    .splash-timeline-track {
+        display: none;
+    }
+
+    .splash-timeline-steps {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 2rem 1.5rem;
+    }
+
+    .splash-timeline-step {
+        padding-right: 0;
+    }
+}
+
+@media (max-width: 560px) {
+    .splash-timeline-steps {
+        grid-template-columns: 1fr;
+    }
+}
 
 .splash-cta-section {
     min-height: 60vh;
@@ -194,5 +264,53 @@
 
 .splash-btn.secondary:hover {
     background: var(--surface);
+    color: var(--text);
+}
+
+.splash-how-link {
+    margin-top: 1.6rem;
+    font-size: 0.88rem;
+    color: var(--text-faint);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    transition: color 0.15s ease;
+}
+
+.splash-how-link:hover {
+    color: var(--text-muted);
+}
+
+.splash-nav {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 20;
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 1.5rem;
+    padding: 1.25rem clamp(1.1rem, 4vw, 2.5rem);
+    /* Scrim so scrolling content passes under the nav instead of colliding
+       with it, without putting a hard bar across the hero. */
+    background: linear-gradient(
+        to bottom,
+        rgba(10, 10, 10, 0.94) 0%,
+        rgba(10, 10, 10, 0.75) 55%,
+        rgba(10, 10, 10, 0) 100%
+    );
+    /* The scrim spans the full width, so let clicks through everywhere but the links. */
+    pointer-events: none;
+}
+
+.splash-nav-link {
+    pointer-events: auto;
+    font-size: 0.88rem;
+    font-weight: 500;
+    color: var(--text-muted);
+    transition: color 0.15s ease;
+}
+
+.splash-nav-link:hover {
     color: var(--text);
 }

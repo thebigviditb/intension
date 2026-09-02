@@ -10,6 +10,7 @@ import ActionsPage from './pages/Actions';
 import SettingsPage from './pages/Settings';
 import OnboardPage from './pages/Onboard';
 import ProfilePage from './pages/Profile';
+import HowItWorksPage from './pages/HowItWorks';
 import './styles/variables.css';
 import './App.css';
 
@@ -62,6 +63,7 @@ function AppRoutes() {
         <Routes>
             <Route path="/" element={isAuthed ? <ChatPage /> : <SplashPage />} />
             <Route path="/auth" element={isAuthed ? <Navigate to="/" /> : <AuthPage />} />
+            <Route path="/how-it-works" element={<HowItWorksPage />} />
             <Route path="/actions" element={isAuthed ? <ActionsPage /> : <Navigate to="/auth" />} />
             <Route path="/settings" element={isAuthed ? <SettingsPage /> : <Navigate to="/auth" />} />
             <Route path="/onboard" element={isAuthed ? <OnboardPage /> : <Navigate to="/auth" />} />
