@@ -3,71 +3,78 @@ import { useNavigate } from 'react-router-dom';
 import useAuth from '../hooks/useAuth';
 import './HowItWorks.css';
 
+// Headline numbers. Each one is a fact a reader can verify further down.
+const STATS = [
+    { n: '1', label: 'Lambda function', sub: 'serves the entire API' },
+    { n: '4', label: 'model passes', sub: 'per message: plan, reply, action, follow-ups' },
+    { n: '8', label: 'DynamoDB tables', sub: 'partitioned by user' },
+    { n: '0', label: 'servers', sub: 'idle cost is effectively zero' },
+];
+
+// The coaching loop. One line each — the diagrams and notes below carry the depth.
 const STEPS = [
+    { n: '01', title: 'Say what happened', body: 'Three onboarding questions, then you just talk. Screenshots welcome.' },
+    { n: '02', title: 'Get a grounded answer', body: 'Replies draw on a curated corpus and cite their sources.' },
+    { n: '03', title: 'Memory compounds', body: 'Each session distills into a running model of you, not a transcript.' },
+    { n: '04', title: 'Get something to do', body: 'A concrete action with a time estimate. Nothing lands without your say-so.' },
+    { n: '05', title: 'Report back', body: 'Field reports tell the coach what actually worked out there.' },
+    { n: '06', title: 'Watch the trend', body: 'Your profile shows what is working and what to focus on next.' },
+];
+
+// Every service in the system, one line on its role.
+const STACK_TILES = [
+    { mono: 'Re', name: 'React 19', role: 'Single-page app, hooks and two context providers' },
+    { mono: 'Co', name: 'Amazon Cognito', role: 'User pool, SRP auth straight from the browser' },
+    { mono: 'λ', name: 'AWS Lambda', role: 'One Python 3.10 function behind a Function URL' },
+    { mono: 'Cl', name: 'Claude on Bedrock', role: 'Multimodal inference via inference profiles' },
+    { mono: 'Sm', name: 'Supermemory', role: 'Corpus retrieval with source citations' },
+    { mono: 'Dy', name: 'DynamoDB', role: 'Eight on-demand tables, keyed by user' },
+    { mono: 'S3', name: 'Amazon S3', role: 'Versioned corpus published by CI' },
+    { mono: 'Cw', name: 'CloudWatch', role: 'Structured logs and custom metrics' },
+];
+
+// The engineering decisions worth a second look.
+const HIGHLIGHTS = [
     {
-        n: '01',
-        title: 'You say what actually happened',
-        body: "Onboarding is three questions — your name, your situation, and what's genuinely frustrating you. After that you just talk. Screenshots work too: paste or drop up to five images into any message, and the coach keeps them in view for the rest of the session.",
+        title: 'Plan, then execute',
+        body: 'A first model call returns a JSON plan of steps. The reply is always the last step; if the planner omits it, the server appends it.',
     },
     {
-        n: '02',
-        title: 'It answers from a real body of knowledge',
-        body: 'Replies are grounded in a curated corpus rather than improvised. When the coach draws on that material the response carries its sources, so you can see where an answer came from.',
+        title: 'Steps are typed tools',
+        body: 'Logging a field report or saving a fact about you is a tool call with a schema, not prose the server has to parse back out.',
     },
     {
-        n: '03',
-        title: 'It remembers, and memory compounds',
-        body: "Every session updates a running model of you — not a transcript dump, but a distilled picture of your patterns and what you've already tried. Advice in month three is built on months one and two.",
+        title: 'Judge the reply after writing it',
+        body: 'Two post-reply passes decide whether the answer earned an action card and draft the follow-up chips. Better cards than deciding up front.',
     },
     {
-        n: '04',
-        title: 'It gives you something to do',
-        body: 'When a conversation reaches a real conclusion, the coach proposes a concrete action with a time estimate. You accept it and it lands in your Actions list. Nothing is assigned without your say-so.',
+        title: 'Structured output, distinct UI',
+        body: 'Each turn returns the reply plus typed fields: action, citations, suggestions. The UI renders each as its own affordance.',
     },
     {
-        n: '05',
-        title: 'You report back from the field',
-        body: 'Log what happened when you tried it. Field reports are the feedback signal — what lets the coach tell the difference between advice that worked and advice that merely sounded good.',
+        title: 'Screenshots, handled client-side',
+        body: 'Images are downscaled to 1568px and re-encoded in the browser, transcribed once by a vision pass, then carried forward as text.',
     },
     {
-        n: '06',
-        title: 'Your profile shows the trend line',
-        body: 'The Profile view synthesizes everything into what is working, where you keep getting stuck, how far along each skill is, and what to focus on next. Generated from your history, not from a quiz.',
+        title: 'Degrades, never fails',
+        body: 'A malformed plan falls back to a plain reply. A failed suggestion pass becomes a dismissible toast, not a broken turn.',
+    },
+    {
+        title: 'Memory prefix on every call',
+        body: 'Onboarding answers and accumulated facts are prepended to every prompt in the chain, so each pass reasons about the same person.',
+    },
+    {
+        title: 'Least-privilege IAM',
+        body: 'One narrowly scoped inline policy per table, plus read-only storage, model invocation and metrics. No wildcard grants.',
     },
 ];
 
-const LANES = [
-    { x: 90, title: 'Browser', sub: 'React SPA' },
-    { x: 270, title: 'Cognito', sub: 'Identity' },
-    { x: 480, title: 'Lambda', sub: 'Python router', accent: true },
-    { x: 700, title: 'Supermemory', sub: 'Corpus search' },
-    { x: 900, title: 'Bedrock', sub: 'Claude' },
-    { x: 1100, title: 'DynamoDB', sub: 'Eight tables' },
-];
-
-// [fromX, toX, y, label, isReturn]
-const MESSAGES = [
-    [90, 270, 104, 'getSession()', false],
-    [270, 90, 142, 'ID token (JWT)', true],
-    [90, 474, 186, 'POST /api/chat  ·  Bearer JWT  ·  message + images', false],
-    [486, 1100, 276, 'load onboarding · user facts · session history', false],
-    [1100, 486, 314, 'memory prefix', true],
-    [486, 900, 356, 'plan this turn', false],
-    [900, 486, 394, 'JSON plan of steps', true],
-    [486, 700, 436, 'search_corpus(query)', false],
-    [700, 486, 474, 'matching chunks + source titles', true],
-    [486, 900, 516, 'reply_to_user  ·  assembled context + images', false],
-    [900, 486, 554, 'reply', true],
-    [486, 900, 596, 'action-card decision  ·  suggestion chips', false],
-    [486, 1100, 638, 'persist turn · field report · user context', false],
-    [474, 90, 680, 'reply  ·  proposed_action  ·  sources  ·  suggestions', true],
-];
-
+// Full notes, collapsed by default. This is the reference material.
 const STACK = [
     {
         label: 'Frontend',
         items: [
-            ['React 18 SPA', 'Function components and hooks throughout, routed with React Router v6. Two context providers — auth and chat — hold all cross-page state. No external state library.'],
+            ['React 19 SPA', 'Function components and hooks throughout, routed with React Router v7. Two context providers — auth and chat — hold all cross-page state. No external state library.'],
             ['Client-side image pipeline', 'Attachments are validated, downscaled on a canvas to a 1568px longest edge and re-encoded to JPEG in the browser before upload. GIFs pass through untouched under 3 MB. Keeps payloads small and stays inside the vision model input budget.'],
             ['Session continuity', 'The in-flight conversation is rehydrated from the server on reload, so a refresh never loses the thread.'],
         ],
@@ -133,6 +140,33 @@ const STACK = [
     },
 ];
 
+const LANES = [
+    { x: 90, title: 'Browser', sub: 'React SPA' },
+    { x: 270, title: 'Cognito', sub: 'Identity' },
+    { x: 480, title: 'Lambda', sub: 'Python router', accent: true },
+    { x: 700, title: 'Supermemory', sub: 'Corpus search' },
+    { x: 900, title: 'Bedrock', sub: 'Claude' },
+    { x: 1100, title: 'DynamoDB', sub: 'Eight tables' },
+];
+
+// [fromX, toX, y, label, isReturn]
+const MESSAGES = [
+    [90, 270, 104, 'getSession()', false],
+    [270, 90, 142, 'ID token (JWT)', true],
+    [90, 474, 186, 'POST /api/chat  ·  Bearer JWT  ·  message + images', false],
+    [486, 1100, 276, 'load onboarding · user facts · session history', false],
+    [1100, 486, 314, 'memory prefix', true],
+    [486, 900, 356, 'plan this turn', false],
+    [900, 486, 394, 'JSON plan of steps', true],
+    [486, 700, 436, 'search_corpus(query)', false],
+    [700, 486, 474, 'matching chunks + source titles', true],
+    [486, 900, 516, 'reply_to_user  ·  assembled context + images', false],
+    [900, 486, 554, 'reply', true],
+    [486, 900, 596, 'action-card decision  ·  suggestion chips', false],
+    [486, 1100, 638, 'persist turn · field report · user context', false],
+    [474, 90, 680, 'reply  ·  proposed_action  ·  sources  ·  suggestions', true],
+];
+
 const FONT = "-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif";
 
 function Box({ x, y, w, h, accent = false }) {
@@ -194,8 +228,8 @@ function ArchitectureDiagram() {
                 {/* CLIENT */}
                 <Box x={120} y={20} w={780} h={104} />
                 <text x={140} y={42} fill="#c8a46e" fontSize="10" letterSpacing="1.4" fontFamily={FONT} fontWeight="600">CLIENT</text>
-                <text x={140} y={66} fill="#e8e8e8" fontSize="15" fontWeight="600" fontFamily={FONT}>React 18 SPA</text>
-                <text x={140} y={84} fill="#888" fontSize="11.5" fontFamily={FONT}>React Router v6 · auth + chat context · canvas image pipeline</text>
+                <text x={140} y={66} fill="#e8e8e8" fontSize="15" fontWeight="600" fontFamily={FONT}>React 19 SPA</text>
+                <text x={140} y={84} fill="#888" fontSize="11.5" fontFamily={FONT}>React Router v7 · auth + chat context · canvas image pipeline</text>
                 {pillEls}
 
                 {/* COGNITO */}
@@ -382,78 +416,141 @@ export default function HowItWorksPage() {
             <div className="hiw-content">
                 <section className="hiw-hero">
                     <div className="hiw-hero-main">
-                        <h1 className="hiw-hero-title">How InTension works</h1>
+                        <p className="hiw-eyebrow">How it works</p>
+                        <h1 className="hiw-hero-title">
+                            A coaching loop on the surface.
+                            <br />
+                            <span className="hiw-hero-title-accent">A serverless agent underneath.</span>
+                        </h1>
                         <p className="hiw-hero-sub">
-                            The coaching loop on the surface, and the serverless system
-                            underneath it — how a conversation becomes a durable model of one
-                            person, and how that model shapes the next answer.
+                            How a conversation becomes a durable model of one person,
+                            and how that model shapes the next answer.
                         </p>
                         <div className="hiw-hero-actions">
                             <button className="hiw-skip" onClick={scrollToTech}>
-                                Skip to technical details
+                                Skip to the technical half
                                 <svg viewBox="0 0 24 24" aria-hidden="true">
                                     <path d="M12 5v14M5 12l7 7 7-7" />
                                 </svg>
                             </button>
                         </div>
                     </div>
-                    <dl className="hiw-hero-facts">
-                        <div><dt>Frontend</dt><dd>React 18 SPA</dd></div>
-                        <div><dt>Backend</dt><dd>Python on AWS Lambda</dd></div>
-                        <div><dt>Model</dt><dd>Claude via Amazon Bedrock</dd></div>
-                        <div><dt>Storage</dt><dd>DynamoDB · Supermemory</dd></div>
-                    </dl>
+                    <ul className="hiw-stats" aria-label="Key numbers">
+                        {STATS.map(s => (
+                            <li className="hiw-stat" key={s.label}>
+                                <span className="hiw-stat-n">{s.n}</span>
+                                <span className="hiw-stat-label">{s.label}</span>
+                                <span className="hiw-stat-sub">{s.sub}</span>
+                            </li>
+                        ))}
+                    </ul>
                 </section>
 
                 <section className="hiw-section">
-                    <h2 className="hiw-h2">The loop</h2>
-                    <div className="hiw-steps">
-                        {STEPS.map(s => (
-                            <article className="hiw-step" key={s.n}>
-                                <div className="hiw-step-num">{s.n}</div>
-                                <h3>{s.title}</h3>
-                                <p>{s.body}</p>
+                    <div className="hiw-section-head">
+                        <h2 className="hiw-h2">The loop</h2>
+                        <p className="hiw-lead">Six moves, and the sixth feeds the first.</p>
+                    </div>
+                    <div className="hiw-loop">
+                        <span className="hiw-loop-track" aria-hidden="true" />
+                        <ol className="hiw-steps">
+                            {STEPS.map((s, i) => (
+                                <li className="hiw-step" key={s.n}>
+                                    <span className={`hiw-step-dot${i === STEPS.length - 1 ? ' loop' : ''}`} aria-hidden="true">
+                                        {i === STEPS.length - 1 && (
+                                            <svg viewBox="0 0 24 24">
+                                                <path d="M21 12a9 9 0 1 1-3.5-7.1" />
+                                                <path d="M21 3v5h-5" />
+                                            </svg>
+                                        )}
+                                    </span>
+                                    <span className="hiw-step-num">{s.n}</span>
+                                    <h3>{s.title}</h3>
+                                    <p>{s.body}</p>
+                                </li>
+                            ))}
+                        </ol>
+                    </div>
+                </section>
+
+                <section className="hiw-tech-divider" ref={techRef}>
+                    <span>Under the hood</span>
+                </section>
+
+                <section className="hiw-section">
+                    <div className="hiw-section-head">
+                        <h2 className="hiw-h2">Architecture</h2>
+                        <p className="hiw-lead">Serverless and event-driven on AWS. Nothing to run when nobody is talking.</p>
+                    </div>
+                    <ArchitectureDiagram />
+                </section>
+
+                <section className="hiw-section">
+                    <div className="hiw-section-head">
+                        <h2 className="hiw-h2">One message, end to end</h2>
+                        <p className="hiw-lead">Everything between pressing send and seeing the reply.</p>
+                    </div>
+                    <SequenceDiagram />
+                </section>
+
+                <section className="hiw-section">
+                    <div className="hiw-section-head">
+                        <h2 className="hiw-h2">The stack</h2>
+                        <p className="hiw-lead">Eight managed services. No servers, containers or VPC.</p>
+                    </div>
+                    <ul className="hiw-tiles">
+                        {STACK_TILES.map(t => (
+                            <li className="hiw-tile" key={t.name}>
+                                <span className="hiw-tile-mono" aria-hidden="true">{t.mono}</span>
+                                <div>
+                                    <div className="hiw-tile-name">{t.name}</div>
+                                    <div className="hiw-tile-role">{t.role}</div>
+                                </div>
+                            </li>
+                        ))}
+                    </ul>
+                </section>
+
+                <section className="hiw-section">
+                    <div className="hiw-section-head">
+                        <h2 className="hiw-h2">Engineering highlights</h2>
+                        <p className="hiw-lead">The decisions that make the coach feel deliberate instead of improvised.</p>
+                    </div>
+                    <div className="hiw-highlights">
+                        {HIGHLIGHTS.map((h, i) => (
+                            <article className="hiw-highlight" key={h.title}>
+                                <span className="hiw-highlight-idx">{String(i + 1).padStart(2, '0')}</span>
+                                <h3>{h.title}</h3>
+                                <p>{h.body}</p>
                             </article>
                         ))}
                     </div>
                 </section>
 
-                <section className="hiw-tech-divider" ref={techRef}>
-                    <span>Technical details</span>
-                </section>
-
                 <section className="hiw-section">
-                    <h2 className="hiw-h2">Architecture</h2>
-                    <p className="hiw-lead">
-                        A serverless, event-driven system on AWS. No servers to run, and an idle
-                        account costs effectively nothing.
-                    </p>
-                    <ArchitectureDiagram />
-                </section>
-
-                <section className="hiw-section">
-                    <h2 className="hiw-h2">One message, end to end</h2>
-                    <p className="hiw-lead">
-                        What happens between pressing send and seeing a reply.
-                    </p>
-                    <SequenceDiagram />
-                </section>
-
-                <section className="hiw-section">
-                    <h2 className="hiw-h2">Technical detail</h2>
-                    <div className="hiw-stack">
+                    <div className="hiw-section-head">
+                        <h2 className="hiw-h2">Full technical notes</h2>
+                        <p className="hiw-lead">The reference material, folded away. Open what you want to check.</p>
+                    </div>
+                    <div className="hiw-notes">
                         {STACK.map(s => (
-                            <section className="hiw-stack-card" key={s.label}>
-                                <h3 className="hiw-stack-label">{s.label}</h3>
+                            <details className="hiw-note" key={s.label}>
+                                <summary>
+                                    <span className="hiw-note-label">{s.label}</span>
+                                    <span className="hiw-note-count">{s.items.length} notes</span>
+                                    <svg className="hiw-note-chevron" viewBox="0 0 24 24" aria-hidden="true">
+                                        <path d="M6 9l6 6 6-6" />
+                                    </svg>
+                                </summary>
                                 <dl>
                                     {s.items.map(([term, desc]) => (
-                                        <div className="hiw-stack-item" key={term}>
+                                        <div className="hiw-note-item" key={term}>
                                             <dt>{term}</dt>
                                             <dd>{desc}</dd>
                                         </div>
                                     ))}
                                 </dl>
-                            </section>
+                            </details>
                         ))}
                     </div>
                 </section>
