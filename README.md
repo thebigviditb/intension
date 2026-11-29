@@ -1,6 +1,6 @@
 # InTension - AI Coach MVP
 
-AI dating coach grounded in a coach's teachings, extracted from YouTube videos.
+AI dating coach grounded in actual teachings, extracted from YouTube videos.
 
 ## Setup
 
