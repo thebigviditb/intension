@@ -1,6 +1,6 @@
-# Todd Valentine AI Coach — MVP
+# InTension - AI Coach MVP
 
-AI dating coach grounded in Todd Valentine's actual teachings, extracted from YouTube videos.
+AI dating coach grounded in a coach's teachings, extracted from YouTube videos.
 
 ## Setup
 
@@ -22,6 +22,6 @@ export ANTHROPIC_API_KEY='your-key'
    python chat.py
    ```
 
-Adding more videos later? Just add URLs to `urls.txt` and re-run `preprocess.py` — it skips videos already indexed.
+Adding more videos later? Just add URLs to `urls.txt` and re-run `preprocess.py` - it skips videos already indexed.
 
 See [PRD.md](PRD.md) for full project spec.
