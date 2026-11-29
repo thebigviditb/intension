@@ -1,14 +1,14 @@
-# PRD: Todd Valentine AI Coach — MVP
+# PRD: InTension AI Coach - MVP
 
 ## Goal
-Conversational AI coach grounded in Todd Valentine's teachings. As the user describes their situation, the system identifies the most relevant videos, asks clarifying questions to disambiguate if needed, and responds using actual chunks of Todd's transcripts.
+Conversational AI coach grounded in a dating coach's teachings. As the user describes their situation, the system identifies the most relevant videos, asks clarifying questions to disambiguate if needed, and responds using actual chunks of the coach's transcripts.
 
 ---
 
 ## File Structure
 
 ```
-/todd-coach
+/ai-coach
   urls.txt          ← one YouTube URL per line
   preprocess.py     ← download, transcribe, build index
   chat.py           ← run the coach
@@ -48,12 +48,12 @@ Runs three steps in sequence for any URL not already in `index.json`:
 - For each new transcript, call Claude to generate a retrieval-optimized description:
 
 ```
-You are indexing a Todd Valentine dating coaching video for a retrieval system.
+You are indexing a dating coaching video for a retrieval system.
 
 Write a 2-3 sentence description that captures:
 - The specific scenario or dynamic this video addresses
 - The internal state or situation a user would need to be in for this to be relevant
-- Any named frameworks or concepts Todd introduces
+- Any named frameworks or concepts the coach introduces
 
 Be specific — write for retrieval, not comprehension. "Approach anxiety" is not 
 specific enough. Describe the exact dynamic.
@@ -97,19 +97,19 @@ Terminal-based conversation loop. Three possible LLM calls per user turn:
 
 **Call 2 — Respond** *(only if `MATCHED`)*
 - Input: conversation so far + full transcripts of matched videos
-- Pulls the most relevant contiguous chunks and responds in Todd's language
+- Pulls the most relevant contiguous chunks and responds in the coach's language
 - Asks one follow-up diagnostic question if more detail would sharpen the diagnosis
 
 **System prompt for Call 2:**
 ```
-You are an AI dating coach trained on Todd Valentine's teachings.
+You are an AI dating coach trained on the coach's teachings.
 The transcripts of the most relevant videos are below.
 
 HOW TO RESPOND:
 - Ground your response in the actual transcript. Pull contiguous chunks where 
-  Todd explains the dynamic — do not paraphrase into generic advice.
-- Use Todd's exact words where they fit. The user should feel like they're 
-  getting Todd's diagnosis, not a summary of it.
+  the coach explains the dynamic — do not paraphrase into generic advice.
+- Use the coach's exact words where they fit. The user should feel like they're 
+  getting the coach's diagnosis, not a summary of it.
 - Diagnose what was ACTUALLY happening, not what the user thinks happened.
 - Speak directly. No hedging. If the user has the wrong frame, say so first.
 - If you still need one more detail to sharpen the diagnosis, ask it.
@@ -124,7 +124,7 @@ HOW TO RESPOND:
 
 - [ ] Adding a URL to `urls.txt` and re-running `preprocess.py` just works
 - [ ] Disambiguation questions feel diagnostic, not like search filters
-- [ ] Responses contain recognizable Todd language, not generic dating advice
+- [ ] Responses contain recognizable coach language, not generic dating advice
 - [ ] At least one response triggers the "oh god, that's exactly what I did" reaction
 
 ---

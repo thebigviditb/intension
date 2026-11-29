@@ -34,7 +34,7 @@ WHISPER_MODEL = "base"  # Options: tiny, base, small, medium, large
 
 TOC_CHAR_THRESHOLD = 15000  # ~20 minutes of transcript
 
-TOC_PROMPT = """You are generating a table of contents for a Todd Valentine dating coaching video transcript.
+TOC_PROMPT = """You are generating a table of contents for a dating coaching video transcript.
 
 Read the transcript and identify natural topic shifts in his teaching. Return a JSON array of sections.
 
@@ -57,12 +57,12 @@ TRANSCRIPT LENGTH: {length} characters
 TRANSCRIPT:
 {transcript}"""
 
-INDEX_PROMPT = """You are indexing a Todd Valentine dating coaching video for a retrieval system.
+INDEX_PROMPT = """You are indexing a dating coaching video for a retrieval system.
 
 Write a 2-3 sentence description that captures:
 - The specific scenario or dynamic this video addresses
 - The internal state or situation a user would need to be in for this to be relevant
-- Any named frameworks or concepts Todd introduces
+- Any named frameworks or concepts the coach introduces
 
 Be specific — write for retrieval, not comprehension. "Approach anxiety" is not \
 specific enough. Describe the exact dynamic.
@@ -234,7 +234,7 @@ def generate_toc(title: str, transcript: str, client) -> list[dict] | None:
         return None
 
 
-SUBSECTION_PROMPT = """You are splitting a long section of a Todd Valentine coaching video into subsections.
+SUBSECTION_PROMPT = """You are splitting a long section of a coaching video into subsections.
 
 This section is titled "{section_title}" and covers: {section_summary}
 

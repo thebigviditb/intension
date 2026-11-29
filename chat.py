@@ -15,7 +15,7 @@ def main():
     coach = Coach()
     history: list[dict] = []
 
-    print("Todd Valentine AI Coach")
+    print("InTension AI Coach")
     print("Type your scenario or question. Type 'quit' to exit.\n")
 
     while True:
@@ -27,7 +27,7 @@ def main():
 
         response = coach.handle_turn(history, user_input)
         history = response.history
-        print(f"\nTodd AI: {response.reply}\n")
+        print(f"\nCoach: {response.reply}\n")
 
     print("Goodbye.")
 
